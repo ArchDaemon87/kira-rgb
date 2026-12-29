@@ -14,6 +14,9 @@ Lyra replaces legacy multi-platform RGB bloat with a fast, single-binary Qt Quic
   <img src="share/screenshot.png" alt="Lyra — Omarchy RGB Lighting Controller" width="880" />
 </p>
 
+> [!IMPORTANT]
+> **Hardware Compatibility Notice (Beta):** Lyra has currently only been tested on the author's own hardware (ASUS Aura USB motherboard, ASUS/ENE SMBus GPU, Corsair Vengeance RGB Pro DRAM, Lian Li UNI Hub SL v1.8, and Corsair Commander Core AIO). The goal is to support as many RGB vendors and controllers as possible — **collaboration, pull requests, driver additions, and hardware reports are very welcome!** See [Hardware Support & Contributing](#hardware-support--contributing) below.
+
 ## Features
 
 - **Zero-config hardware auto-discovery**: Native Linux C++ drivers for ASUS Aura USB motherboards (auto-sizing 3-pin ARGB headers to 120 LEDs so case strips work immediately), Lian Li UNI Hub SL v1.8 (with full 194-byte `SendColor` frames and proper Static/Off sync), Corsair Commander Core / Core XT / ST (auto-querying connected pump and fan ports), Corsair Vengeance RGB Pro / Dominator Platinum SMBus DRAM modules, ASUS/ENE SMBus GPUs, and Linux `/sys/class/leds` multicolor LEDs.
@@ -110,3 +113,13 @@ omarchy bar put $(whoami).lyra --section right
 - **Right-click**: Toggle Lights Off / On.
 - **Scroll wheel**: Adjust brightness in 10% steps.
 - **Middle-click**: Open Lyra Studio.
+
+## Hardware Support & Contributing
+
+Lyra is in active beta (`v0.1.0-beta`) and has so far only been verified against the author's own tower. I want Lyra to work cleanly across as many vendors and devices as possible (MSI, Gigabyte, ASRock, NZXT, Razer, Cooler Master, G.Skill, Kingston, SteelSeries, Logitech, and more), and I will implement as many hardware drivers as I can.
+
+Because testing physical RGB protocols requires real hardware, **community collaboration is warmly welcomed**:
+
+- **Report your hardware**: Open an issue with the output of `lyra scan --json`, `lsusb`, and `i2cdetect -l` if your controller isn't detected or behaves unexpectedly.
+- **Contribute a driver**: Native drivers implement the minimal `RgbDevice` interface in `src/rgb_driver.h` using the built-in Linux `HidDevice` and `SmbusDevice` transports — pull requests for new vendors, USB PIDs, or SMBus revisions are encouraged.
+- **Test across revisions**: Testing feedback on additional motherboard, GPU, RAM, fan hub, and peripheral revisions helps stabilize Lyra toward `1.0`.
