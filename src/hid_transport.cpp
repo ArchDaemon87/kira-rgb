@@ -5,9 +5,13 @@
 #include <QFileInfo>
 
 #include <cerrno>
+#include <cstring>
 #include <fcntl.h>
+#include <linux/hidraw.h>
 #include <poll.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
+#include <vector>
 
 namespace {
 
@@ -198,6 +202,27 @@ int HidDevice::write(const uint8_t *data, size_t len) {
         n = ::write(m_fd, data, len);
     } while (n < 0 && errno == EINTR);
     return static_cast<int>(n);
+}
+
+int HidDevice::sendFeatureReport(const uint8_t *data, size_t len) {
+    if (m_fd < 0 || !data || len == 0)
+        return -1;
+    std::vector<uint8_t> copy(data, data + len);
+    int rc = 0;
+    do {
+        rc = ::ioctl(m_fd, HIDIOCSFEATURE(copy.size()), copy.data());
+    } while (rc < 0 && errno == EINTR);
+    return rc;
+}
+
+int HidDevice::getFeatureReport(uint8_t *buf, size_t len) {
+    if (m_fd < 0 || !buf || len == 0)
+        return -1;
+    int rc = 0;
+    do {
+        rc = ::ioctl(m_fd, HIDIOCGFEATURE(len), buf);
+    } while (rc < 0 && errno == EINTR);
+    return rc;
 }
 
 int HidDevice::read(uint8_t *buf, size_t maxLen, int timeoutMs) {

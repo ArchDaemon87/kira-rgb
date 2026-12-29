@@ -76,7 +76,46 @@ constexpr KnownAsusGpu kKnownGpus[] = {
     {0x73BF, 0x05BC, "ASUS ROG STRIX Radeon RX 6800 XT", 22},
     {0x73BF, 0x05BD, "ASUS ROG STRIX Radeon RX 6900 XT", 22},
     {0x73EF, 0x05C8, "ASUS ROG STRIX Radeon RX 6650 XT", 22},
+    {0x744C, 0x05EE, "ASUS TUF Gaming Radeon RX 7900 XTX", 14},
+    {0x744C, 0x05F0, "ASUS TUF Gaming Radeon RX 7900 XT", 14},
+    {0x2204, 0x87B2, "ASUS ROG STRIX GeForce RTX 3090", 22},
+    {0x2206, 0x87B0, "ASUS ROG STRIX GeForce RTX 3080", 22},
+    {0x2484, 0x87B8, "ASUS ROG STRIX GeForce RTX 3070", 22},
+    {0x2684, 0x889C, "ASUS ROG STRIX GeForce RTX 4090", 22},
+    {0x2704, 0x889F, "ASUS ROG STRIX GeForce RTX 4080", 22},
 };
+
+bool isHostDramSmbus(const I2cAdapterEntry &bus) {
+    return bus.name.contains("PIIX4", Qt::CaseInsensitive)
+        || bus.name.contains("I801", Qt::CaseInsensitive)
+        || bus.name.contains("NCT6775", Qt::CaseInsensitive)
+        || bus.name.contains("FCH", Qt::CaseInsensitive);
+}
+
+bool testEneDramAddress(SmbusPort &port, uint8_t addr) {
+    int probe = port.readByte(addr);
+    if (probe < 0)
+        probe = port.readByteData(addr, 0x00);
+    if (probe < 0)
+        return false;
+
+    // ENE SMBus controllers return 0x00..0x0F sequentially across registers 0xA0..0xAF.
+    for (int r = 0xA0; r < 0xB0; ++r) {
+        if (port.readByteData(addr, static_cast<uint8_t>(r)) != (r - 0xA0))
+            return false;
+    }
+
+    // Exclude Crucial/Micron Ballistix DIMMs which share the 0xA0..0xAF signature but report "Micron" at 0x1025.
+    QByteArray micronBuf;
+    micronBuf.reserve(6);
+    for (uint16_t i = 0; i < 6; ++i) {
+        const int b = readRegisterByte(port, addr, static_cast<uint16_t>(0x1025 + i));
+        if (b < 0)
+            return false;
+        micronBuf.append(static_cast<char>(b));
+    }
+    return micronBuf != "Micron";
+}
 
 } // namespace
 
@@ -214,6 +253,59 @@ void scanEneSmbusDevices(const QVector<I2cAdapterEntry> &i2cAdapters,
 
             devices.push_back(std::make_unique<EneSmbusGpuDevice>(std::move(port), addr, directReg, std::move(info)));
             break;
+        }
+    }
+
+    // Also scan ENE SMBus RGB DRAM (G.Skill Trident Z / Neo / Royal / Z5, TeamGroup, GeIL, Patriot, ASUS Aura DRAM).
+    int dramSlotIndex = 0;
+    for (const auto &bus : i2cAdapters) {
+        if (!isHostDramSmbus(bus) || !bus.accessible)
+            continue;
+
+        SmbusPort probePort;
+        if (!probePort.open(bus.devPath))
+            continue;
+
+        for (uint8_t addr = 0x70; addr <= 0x77; ++addr) {
+            if (!testEneDramAddress(probePort, addr))
+                continue;
+            const QString sig = readEneDeviceName(probePort, addr);
+            if (!sig.startsWith("AUDA", Qt::CaseInsensitive)
+                && !sig.startsWith("DIMM_LED", Qt::CaseInsensitive)
+                && !sig.startsWith("AUMA", Qt::CaseInsensitive)
+                && !sig.startsWith("LED-", Qt::CaseInsensitive))
+                continue;
+
+            int ledCount = 5;
+            const uint16_t cfgReg = usesConfigReg1C03(sig) ? kRegConfigLeds03 : kRegConfigLeds02;
+            const int hwCount = readRegisterByte(probePort, addr, cfgReg);
+            if (hwCount > 0 && hwCount <= 32)
+                ledCount = hwCount;
+            const uint16_t directReg = usesLegacy0x8000DirectReg(sig) ? 0x8000 : 0x8100;
+
+            SmbusPort devPort;
+            if (!devPort.open(bus.devPath))
+                continue;
+
+            ++dramSlotIndex;
+            RgbDeviceInfo info;
+            info.id = QStringLiteral("ene_dram:%1:0x%2").arg(bus.busNumber).arg(addr, 2, 16, QChar('0'));
+            info.name = QStringLiteral("ENE RGB DRAM #%1").arg(dramSlotIndex);
+            info.vendor = QStringLiteral("ENE / G.Skill / Aura");
+            info.driver = QStringLiteral("ene_smbus_dram");
+            info.category = DeviceCategory::Memory;
+            info.transport = QStringLiteral("I2C SMBus");
+            info.location = QStringLiteral("%1 @ 0x%2").arg(bus.devPath).arg(addr, 2, 16, QChar('0'));
+            info.firmware = sig;
+            info.zones.append({
+                QStringLiteral("dimm"),
+                QStringLiteral("DIMM Bar"),
+                ledCount,
+                ledCount,
+                ledCount,
+                false,
+            });
+            devices.push_back(std::make_unique<EneSmbusGpuDevice>(std::move(devPort), addr, directReg, std::move(info)));
         }
     }
 }

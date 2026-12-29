@@ -126,6 +126,20 @@ bool SmbusPort::setSlaveAddress(uint8_t addr) {
     return true;
 }
 
+int SmbusPort::readByte(uint8_t addr) {
+    if (!setSlaveAddress(addr))
+        return -1;
+    union i2c_smbus_data data {};
+    struct i2c_smbus_ioctl_data args {};
+    args.read_write = I2C_SMBUS_READ;
+    args.command = 0;
+    args.size = I2C_SMBUS_BYTE;
+    args.data = &data;
+    if (::ioctl(m_fd, I2C_SMBUS, &args) < 0)
+        return -1;
+    return data.byte;
+}
+
 int SmbusPort::readByteData(uint8_t addr, uint8_t command) {
     if (!setSlaveAddress(addr))
         return -1;
@@ -152,6 +166,34 @@ int SmbusPort::readWordData(uint8_t addr, uint8_t command) {
     if (::ioctl(m_fd, I2C_SMBUS, &args) < 0)
         return -1;
     return data.word;
+}
+
+int SmbusPort::readI2cBlockData(uint8_t addr, uint8_t command, uint8_t *outBuf, uint8_t len) {
+    if (!setSlaveAddress(addr) || !outBuf || len == 0 || len > I2C_SMBUS_BLOCK_MAX)
+        return -1;
+    union i2c_smbus_data data {};
+    data.block[0] = len;
+    struct i2c_smbus_ioctl_data args {};
+    args.read_write = I2C_SMBUS_READ;
+    args.command = command;
+    args.size = I2C_SMBUS_I2C_BLOCK_DATA;
+    args.data = &data;
+    if (::ioctl(m_fd, I2C_SMBUS, &args) < 0)
+        return -1;
+    const uint8_t got = data.block[0] <= len ? data.block[0] : len;
+    std::memcpy(outBuf, &data.block[1], got);
+    return got;
+}
+
+bool SmbusPort::writeByte(uint8_t addr, uint8_t value) {
+    if (!setSlaveAddress(addr))
+        return false;
+    struct i2c_smbus_ioctl_data args {};
+    args.read_write = I2C_SMBUS_WRITE;
+    args.command = value;
+    args.size = I2C_SMBUS_BYTE;
+    args.data = nullptr;
+    return ::ioctl(m_fd, I2C_SMBUS, &args) >= 0;
 }
 
 bool SmbusPort::writeByteData(uint8_t addr, uint8_t command, uint8_t value) {
@@ -206,4 +248,14 @@ bool SmbusPort::writeI2cBlockData(uint8_t addr, uint8_t command, const uint8_t *
     args.size = I2C_SMBUS_I2C_BLOCK_DATA;
     args.data = &data;
     return ::ioctl(m_fd, I2C_SMBUS, &args) >= 0;
+}
+
+bool SmbusPort::writeRawI2c(uint8_t addr, const uint8_t *payload, size_t len) {
+    if (!setSlaveAddress(addr) || !payload || len == 0)
+        return false;
+    ssize_t n = 0;
+    do {
+        n = ::write(m_fd, payload, len);
+    } while (n < 0 && errno == EINTR);
+    return n == static_cast<ssize_t>(len);
 }

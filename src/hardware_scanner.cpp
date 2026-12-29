@@ -1,10 +1,19 @@
 #include "hardware_scanner.h"
 
+#include "driver_asrock_polychrome.h"
 #include "driver_asus_aura.h"
 #include "driver_corsair_commander.h"
 #include "driver_corsair_dram.h"
+#include "driver_corsair_lighting_node.h"
+#include "driver_dram_extra.h"
 #include "driver_ene_smbus.h"
+#include "driver_gigabyte_fusion2_usb.h"
+#include "driver_gpu_extra.h"
 #include "driver_lianli.h"
+#include "driver_logitech_hidpp.h"
+#include "driver_nzxt_hue2.h"
+#include "driver_peripherals_extra.h"
+#include "driver_razer.h"
 #include "driver_sysfs_leds.h"
 #include "hid_transport.h"
 #include "smbus_transport.h"
@@ -49,11 +58,27 @@ HardwareScanner::ScanResult LinuxHardwareScanner::scan() {
     const QVector<HidDeviceEntry> hidEntries = enumerateHidDevices();
     const QVector<I2cAdapterEntry> i2cAdapters = enumerateI2cAdapters();
 
+    // Motherboards (USB HID)
     scanAsusAuraDevices(hidEntries, result.devices, result.diagnostics);
+    scanGigabyteFusion2UsbDevices(hidEntries, result.devices, result.diagnostics);
+    scanAsrockPolychromeDevices(hidEntries, result.devices, result.diagnostics);
+
+    // GPUs & DRAM (I2C/SMBus)
     scanEneSmbusDevices(i2cAdapters, result.devices, result.diagnostics);
+    scanExtraGpuDevices(i2cAdapters, result.devices, result.diagnostics);
     scanCorsairDramDevices(i2cAdapters, result.devices, result.diagnostics);
+    scanExtraDramDevices(i2cAdapters, result.devices, result.diagnostics);
+
+    // Fan Hubs & Coolers (USB HID)
     scanLianLiDevices(hidEntries, result.devices, result.diagnostics);
     scanCorsairCommanderDevices(hidEntries, result.devices, result.diagnostics);
+    scanCorsairLightingNodeDevices(hidEntries, result.devices, result.diagnostics);
+    scanNzxtHue2Devices(hidEntries, result.devices, result.diagnostics);
+
+    // Peripherals & System LEDs
+    scanRazerDevices(hidEntries, result.devices, result.diagnostics);
+    scanLogitechHidppDevices(hidEntries, result.devices, result.diagnostics);
+    scanExtraPeripheralDevices(hidEntries, result.devices, result.diagnostics);
     scanSysfsLedDevices(result.devices, result.diagnostics);
 
     // Inform about non-OpenRGB QMK keyboards if detected (e.g. ZSA Moonlander).

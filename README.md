@@ -17,9 +17,19 @@ Lyra replaces legacy multi-platform RGB bloat with a fast, single-binary Qt Quic
 > [!IMPORTANT]
 > **Hardware Compatibility Notice (Beta):** Lyra has currently only been tested on the author's own hardware (ASUS Aura USB motherboard, ASUS/ENE SMBus GPU, Corsair Vengeance RGB Pro DRAM, Lian Li UNI Hub SL v1.8, and Corsair Commander Core AIO). The goal is to support as many RGB vendors and controllers as possible — **collaboration, pull requests, driver additions, and hardware reports are very welcome!** See [Hardware Support & Contributing](#hardware-support--contributing) below.
 
+## Supported Hardware Drivers
+
+| Category | Supported Vendors & Controllers |
+| --- | --- |
+| **Motherboards (USB HID)** | ASUS Aura USB (Gen1 & Gen2, 9 PIDs), Gigabyte / AORUS RGB Fusion 2.0 USB (`IT8297` / `IT5702` / `IT5711`), ASRock Polychrome USB (`0x26CE:0x01A2`) |
+| **Graphics Cards (I2C/SMBus)** | ASUS ROG STRIX / TUF (ENE SMBus), Gigabyte / AORUS RGB Fusion 2.0 (SMBus), Sapphire Nitro+ Glow V3 (SMBus) |
+| **Memory / DRAM (I2C/SMBus)** | Corsair Vengeance RGB Pro & Dominator Platinum, ENE SMBus DRAM (G.Skill Trident Z / Neo / Royal / Z5, ASUS Aura DRAM, TeamGroup T-Force, GeIL, Patriot Viper, Zadak, PNY XLR8), Crucial Ballistix RGB (Micron), Kingston Fury Beast & Renegade (DDR4/DDR5) |
+| **Coolers & Fan Hubs (USB HID)** | Corsair Commander Core / Core XT / ST, Corsair Lighting Node Pro / Core / Commander Pro / LS100 / LT100, Lian Li UNI Hub SL / AL / SL-Infinity / SL V2 / AL V2, NZXT Hue 2 / Smart Device V2 / RGB & Fan Controller / Kraken X3, Razer Chroma ARGB Controller, AMD Wraith Prism, Cooler Master ARGB Controller |
+| **Peripherals & System LEDs** | Razer Chroma (mice, keyboards, mats, headsets, O11 Dynamic Razer Edition), Logitech LIGHTSYNC HID++ 2.0 (dynamic `0x8070`/`0x8071` discovery across G-series mice, keyboards, headsets, speakers), SteelSeries Rival mice, QMK OpenRGB custom keyboards (`0xFF60:0x61`), Linux `/sys/class/leds` multicolor LEDs |
+
 ## Features
 
-- **Zero-config hardware auto-discovery**: Native Linux C++ drivers for ASUS Aura USB motherboards (auto-sizing 3-pin ARGB headers to 120 LEDs so case strips work immediately), Lian Li UNI Hub SL v1.8 (with full 194-byte `SendColor` frames and proper Static/Off sync), Corsair Commander Core / Core XT / ST (auto-querying connected pump and fan ports), Corsair Vengeance RGB Pro / Dominator Platinum SMBus DRAM modules, ASUS/ENE SMBus GPUs, and Linux `/sys/class/leds` multicolor LEDs.
+- **Zero-config hardware auto-discovery**: Native Linux C++ USB HID, I2C/SMBus, and sysfs drivers that scan and configure zones automatically (including auto-sizing 3-pin ARGB headers for case strips and querying connected AIO/fan ports) with zero legacy runtime dependencies.
 - **Theme Symphony & 17 Synchronized Effects**: Automatic multi-color Omarchy theme orchestration (`Theme Symphony`) plus `Omarchy Solid`, `Lights Off`, `Static`, `Breathing`, `Gradient Wave`, `Comet`, `Rain`, `Starry Night`, `Aurora`, `Visor`, `Marquee`, `Runway`, `Color Shift`, `Plasma`, `Rainbow Wave`, and `Spectrum Cycle` — all following your live Omarchy `colors.toml` palette or custom colors, defaulting to Primary + Secondary with dynamic `+ Add Color` / `×` stops.
 - **Per-component effects & zone sizing**: Pick a unique effect, live theme color role (`Primary`, `Secondary`, `Tertiary`, or `Full Palette`) or custom hex colors, independent speed, and category-wide apply (e.g. all RAM sticks at once) for every controller.
 - **Background daemon & Omarchy top bar applet**: `lyra daemon` (`lyra.service`, ~7 MB RAM) keeps animations, live theme sync, and keep-alives running continuously with zero bus contention over `$XDG_RUNTIME_DIR/lyra.sock`, paired with the included Omarchy shell bar widget (`plugin/lyra`).

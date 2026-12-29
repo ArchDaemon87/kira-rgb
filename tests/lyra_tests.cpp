@@ -20,6 +20,14 @@
 #include "backend.h"
 #include "cli.h"
 #include "daemon_ipc.h"
+#include "driver_asrock_polychrome.h"
+#include "driver_corsair_lighting_node.h"
+#include "driver_gigabyte_fusion2_usb.h"
+#include "driver_lianli.h"
+#include "driver_logitech_hidpp.h"
+#include "driver_nzxt_hue2.h"
+#include "driver_peripherals_extra.h"
+#include "driver_razer.h"
 #include "effects_engine.h"
 #include "rgb_driver.h"
 #include "theme.h"
@@ -1026,6 +1034,70 @@ private slots:
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
+    }
+
+    void vendorProtocolAndScannerCoverage() {
+        // Verify Razer 91-byte HID feature report layout and XOR CRC across report bytes [2..87] (pkt[3..88]).
+        const uint8_t args[9] = {0x00, 0x05, 0x01, 0x00, 0x00, 0x01, 0x65, 0xF5, 0xD4};
+        const auto pkt = RazerChromaDevice::buildReport(0x1F, 0x0F, 0x02, sizeof(args), args);
+        QCOMPARE(pkt[0], uint8_t(0x00));
+        QCOMPARE(pkt[2], uint8_t(0x1F));
+        QCOMPARE(pkt[6], uint8_t(9));
+        QCOMPARE(pkt[7], uint8_t(0x0F));
+        QCOMPARE(pkt[8], uint8_t(0x02));
+        QCOMPARE(pkt[15], uint8_t(0x65));
+        QCOMPARE(pkt[16], uint8_t(0xF5));
+        QCOMPARE(pkt[17], uint8_t(0xD4));
+        uint8_t expectedCrc = 0;
+        for (size_t i = 3; i <= 88; ++i)
+            expectedCrc ^= pkt[i];
+        QCOMPARE(pkt[89], expectedCrc);
+
+        // Verify vendor HID scanners accurately identify devices and report actionable permission diagnostics.
+        auto makeDenied = [](uint16_t vid, uint16_t pid, int iface = 0, uint16_t up = 0, uint16_t u = 0) {
+            HidDeviceEntry e;
+            e.devPath = QStringLiteral("/dev/hidraw99");
+            e.vendorId = vid;
+            e.productId = pid;
+            e.interfaceNumber = iface;
+            e.usagePage = up;
+            e.usage = u;
+            e.readable = false;
+            e.writable = false;
+            return e;
+        };
+
+        const QVector<HidDeviceEntry> synthetic = {
+            makeDenied(0x048D, 0x8297),                 // Gigabyte RGB Fusion 2.0 USB
+            makeDenied(0x26CE, 0x01A2),                 // ASRock Polychrome USB
+            makeDenied(0x1B1C, 0x0C0B),                 // Corsair Lighting Node Pro
+            makeDenied(0x1E71, 0x2001),                 // NZXT Hue 2
+            makeDenied(0x1532, 0x0F1F),                 // Razer Chroma ARGB Controller
+            makeDenied(0x046D, 0xC08B, 1, 0xFF00, 2),   // Logitech G502 HERO
+            makeDenied(0x2516, 0x0051, 1),              // AMD Wraith Prism
+            makeDenied(0x2516, 0x1011, 0),              // Cooler Master ARGB Controller
+            makeDenied(0x1038, 0x1724, 0),              // SteelSeries Rival 600
+            makeDenied(0x0CF2, 0xA102, 0, 0xFF72, 0xA1),// Lian Li UNI Hub SL Infinity
+        };
+
+        std::vector<std::unique_ptr<RgbDevice>> devices;
+        QVector<HardwareDiagnostic> diags;
+        scanGigabyteFusion2UsbDevices(synthetic, devices, diags);
+        scanAsrockPolychromeDevices(synthetic, devices, diags);
+        scanCorsairLightingNodeDevices(synthetic, devices, diags);
+        scanNzxtHue2Devices(synthetic, devices, diags);
+        scanRazerDevices(synthetic, devices, diags);
+        scanLogitechHidppDevices(synthetic, devices, diags);
+        scanExtraPeripheralDevices(synthetic, devices, diags);
+        scanLianLiDevices(synthetic, devices, diags);
+
+        QVERIFY(devices.empty());
+        QCOMPARE(diags.size(), 10);
+        for (const auto &d : diags) {
+            QCOMPARE(d.severity, QStringLiteral("error"));
+            QVERIFY(d.message.contains("Permission denied"));
+            QVERIFY(d.hint.contains("udev"));
+        }
     }
 };
 

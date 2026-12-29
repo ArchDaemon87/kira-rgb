@@ -45,6 +45,11 @@ public:
         return write(reinterpret_cast<const uint8_t *>(data.constData()), static_cast<size_t>(data.size()));
     }
 
+    // Sends/receives an HID feature report via Linux HIDIOCSFEATURE / HIDIOCGFEATURE.
+    // Byte 0 must be the report ID (or 0x00 if the device uses unnumbered feature reports).
+    int sendFeatureReport(const uint8_t *data, size_t len);
+    int getFeatureReport(uint8_t *buf, size_t len);
+
     // Reads an HID input report with timeout in milliseconds. Returns bytes read, 0 on timeout, -1 on error.
     int read(uint8_t *buf, size_t maxLen, int timeoutMs = 200);
 

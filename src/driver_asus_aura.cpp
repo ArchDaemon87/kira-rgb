@@ -7,7 +7,10 @@
 namespace {
 
 constexpr uint16_t kAsusVendorId = 0x0B05;
-constexpr uint16_t kSupportedPids[] = {0x18F3, 0x19AF, 0x1939};
+constexpr uint16_t kSupportedPids[] = {
+    0x1867, 0x1872, 0x18A3, 0x18A5,
+    0x18F3, 0x1939, 0x19AF, 0x1AA6, 0x1BED,
+};
 constexpr size_t kReportSize = 65;
 constexpr uint8_t kCmdPrefix = 0xEC;
 constexpr uint8_t kDirectFixedChannel = 0x04;

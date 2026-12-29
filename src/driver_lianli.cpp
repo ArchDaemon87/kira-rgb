@@ -8,6 +8,11 @@ namespace {
 
 constexpr uint16_t kLianLiVendorId = 0x0CF2;
 constexpr uint16_t kLianLiUniHubSlPid = 0xA100;
+constexpr uint16_t kLianLiUniHubAlPid = 0xA101;
+constexpr uint16_t kLianLiUniHubSlInfPid = 0xA102;
+constexpr uint16_t kLianLiUniHubSlV2Pid = 0xA103;
+constexpr uint16_t kLianLiUniHubAlV2Pid = 0xA104;
+constexpr uint16_t kLianLiUniHubSlV2v05Pid = 0xA105;
 constexpr uint8_t kReportId = 0xE0;
 constexpr int kChannelCount = 4;
 constexpr int kMaxFansPerChannel = 4;
@@ -15,12 +20,39 @@ constexpr int kLedsPerFan = 16;
 constexpr int kColorPacketBytes = 2 + (kMaxFansPerChannel * kLedsPerFan * 3); // 194 (0xC2)
 constexpr int kCmdPacketBytes = 11;
 
+struct LianLiVariant {
+    uint16_t pid;
+    const char *name;
+    int maxFans;
+};
+
+constexpr LianLiVariant kVariants[] = {
+    {kLianLiUniHubSlPid,      "Lian Li UNI Hub - SL",          4},
+    {kLianLiUniHubAlPid,      "Lian Li UNI Hub - AL",          4},
+    {kLianLiUniHubSlInfPid,   "Lian Li UNI Hub - SL Infinity", 4},
+    {kLianLiUniHubSlV2Pid,    "Lian Li UNI Hub - SL V2",       6},
+    {kLianLiUniHubAlV2Pid,    "Lian Li UNI Hub - AL V2",       6},
+    {kLianLiUniHubSlV2v05Pid, "Lian Li UNI Hub - SL V2",       6},
+};
+
+const LianLiVariant *findLianLiVariant(uint16_t pid) {
+    for (const auto &v : kVariants) {
+        if (v.pid == pid)
+            return &v;
+    }
+    return nullptr;
+}
+
 } // namespace
 
 LianLiUniHubDevice::LianLiUniHubDevice(HidDevice hid, RgbDeviceInfo info, uint16_t productId)
     : m_hid(std::move(hid)), m_info(std::move(info)), m_productId(productId) {}
 
 bool LianLiUniHubDevice::configureChannels() {
+    if (m_productId != kLianLiUniHubSlPid) {
+        m_channelsConfigured = true;
+        return true;
+    }
     bool ok = true;
     for (int ch = 0; ch < m_info.zones.size() && ch < kChannelCount; ++ch) {
         if (!sendChannelFanCount(ch, m_info.zones[ch].ledCount))
@@ -94,25 +126,168 @@ bool LianLiUniHubDevice::applyColors(const QVector<RgbColor> &colors) {
     if (!m_hid.isOpen())
         return false;
 
-    if (!m_channelsConfigured && !configureChannels())
-        return false;
+    if (m_productId == kLianLiUniHubSlPid) {
+        if (!m_channelsConfigured && !configureChannels())
+            return false;
 
+        int cursor = 0;
+        bool ok = true;
+        for (int ch = 0; ch < m_info.zones.size() && ch < kChannelCount; ++ch) {
+            const int count = m_info.zones[ch].ledCount;
+            if (count <= 0)
+                continue;
+            QVector<RgbColor> fanColors;
+            fanColors.reserve(count);
+            for (int i = 0; i < count; ++i) {
+                fanColors.append(cursor < colors.size() ? colors[cursor] : RgbColor{0, 0, 0});
+                ++cursor;
+            }
+            if (!sendChannelColors(ch, fanColors))
+                ok = false;
+            if (!sendChannelStaticMode(ch))
+                ok = false;
+        }
+        if (ok && !colors.isEmpty())
+            m_info.previewColor = colors.first();
+        return ok;
+    }
+
+    // AL / SL-Infinity / SL V2 / AL V2 protocol family (0xE0 transaction ID, R-B-G wire order).
     int cursor = 0;
     bool ok = true;
     for (int ch = 0; ch < m_info.zones.size() && ch < kChannelCount; ++ch) {
-        const int count = m_info.zones[ch].ledCount;
-        if (count <= 0)
+        const int fans = m_info.zones[ch].ledCount;
+        if (fans <= 0)
             continue;
         QVector<RgbColor> fanColors;
-        fanColors.reserve(count);
-        for (int i = 0; i < count; ++i) {
+        fanColors.reserve(fans);
+        for (int i = 0; i < fans; ++i) {
             fanColors.append(cursor < colors.size() ? colors[cursor] : RgbColor{0, 0, 0});
             ++cursor;
         }
-        if (!sendChannelColors(ch, fanColors))
-            ok = false;
-        if (!sendChannelStaticMode(ch))
-            ok = false;
+
+        const auto limitColor = [](RgbColor c) -> RgbColor {
+            const int sum = int(c.r) + int(c.g) + int(c.b);
+            if (sum > 460) {
+                const float scale = 460.0f / float(sum);
+                return {static_cast<uint8_t>(c.r * scale),
+                        static_cast<uint8_t>(c.g * scale),
+                        static_cast<uint8_t>(c.b * scale)};
+            }
+            return c;
+        };
+
+        if (m_productId == kLianLiUniHubAlPid) {
+            // AL uses 65-byte start/commit and 146-byte color packets (8 inner + 12 edge LEDs per fan).
+            uint8_t startBuf[65] {};
+            startBuf[0] = kReportId;
+            startBuf[1] = 0x10;
+            startBuf[2] = 0x40;
+            startBuf[3] = static_cast<uint8_t>(ch + 1);
+            startBuf[4] = static_cast<uint8_t>(fans);
+            if (m_hid.write(startBuf, sizeof(startBuf)) <= 0) ok = false;
+            QThread::msleep(5);
+
+            for (int sub = 0; sub < 2; ++sub) {
+                const int ledsPerSub = (sub == 0) ? 8 : 12;
+                uint8_t colBuf[146] {};
+                colBuf[0] = kReportId;
+                colBuf[1] = static_cast<uint8_t>(0x30 + sub + ch * 2);
+                for (int f = 0; f < fans && f < 4; ++f) {
+                    const RgbColor c = limitColor(fanColors[f]);
+                    for (int l = 0; l < ledsPerSub; ++l) {
+                        const int off = 2 + (f * ledsPerSub + l) * 3;
+                        colBuf[off + 0] = c.r;
+                        colBuf[off + 1] = c.b;
+                        colBuf[off + 2] = c.g;
+                    }
+                }
+                if (m_hid.write(colBuf, sizeof(colBuf)) <= 0) ok = false;
+                QThread::msleep(5);
+
+                uint8_t commitBuf[65] {};
+                commitBuf[0] = kReportId;
+                commitBuf[1] = static_cast<uint8_t>(0x10 + sub + ch * 2);
+                commitBuf[2] = 0x01; // Static
+                commitBuf[3] = 0x02;
+                commitBuf[4] = 0x00;
+                commitBuf[5] = 0x00; // 100% brightness
+                if (m_hid.write(commitBuf, sizeof(commitBuf)) <= 0) ok = false;
+                QThread::msleep(5);
+            }
+        } else if (m_productId == kLianLiUniHubSlInfPid) {
+            // SL-Infinity uses dual sub-channels per port (fan spinner + side band), 353-byte color report.
+            for (int sub = 0; sub < 2; ++sub) {
+                const uint8_t hwCh = static_cast<uint8_t>(ch * 2 + sub);
+                uint8_t startBuf[65] {};
+                startBuf[0] = kReportId;
+                startBuf[1] = 0x10;
+                startBuf[2] = 0x60;
+                startBuf[3] = static_cast<uint8_t>(1 + ch);
+                startBuf[4] = static_cast<uint8_t>(std::min(fans, 4));
+                if (m_hid.write(startBuf, sizeof(startBuf)) <= 0) ok = false;
+                QThread::msleep(5);
+
+                uint8_t colBuf[353] {};
+                colBuf[0] = kReportId;
+                colBuf[1] = static_cast<uint8_t>(0x30 + hwCh);
+                for (int f = 0; f < fans && f < 4; ++f) {
+                    const RgbColor c = limitColor(fanColors[f]);
+                    for (int l = 0; l < kLedsPerFan; ++l) {
+                        const int off = 2 + (f * kLedsPerFan + l) * 3;
+                        colBuf[off + 0] = c.r;
+                        colBuf[off + 1] = c.b;
+                        colBuf[off + 2] = c.g;
+                    }
+                }
+                if (m_hid.write(colBuf, sizeof(colBuf)) <= 0) ok = false;
+                QThread::msleep(5);
+
+                uint8_t commitBuf[65] {};
+                commitBuf[0] = kReportId;
+                commitBuf[1] = static_cast<uint8_t>(0x10 + hwCh);
+                commitBuf[2] = 0x01;
+                commitBuf[3] = 0x02;
+                commitBuf[4] = 0x00;
+                commitBuf[5] = 0x00;
+                if (m_hid.write(commitBuf, sizeof(commitBuf)) <= 0) ok = false;
+                QThread::msleep(5);
+            }
+        } else {
+            // SL V2 / AL V2 use uniform 353-byte start, color, and commit packets (up to 6 fans/channel).
+            uint8_t startBuf[353] {};
+            startBuf[0] = kReportId;
+            startBuf[1] = 0x10;
+            startBuf[2] = 0x60;
+            startBuf[3] = static_cast<uint8_t>((ch << 4) + std::min(fans, 6));
+            if (m_hid.write(startBuf, sizeof(startBuf)) <= 0) ok = false;
+            QThread::msleep(5);
+
+            uint8_t colBuf[353] {};
+            colBuf[0] = kReportId;
+            colBuf[1] = static_cast<uint8_t>(0x30 + ch);
+            for (int f = 0; f < fans && f < 6; ++f) {
+                const RgbColor c = limitColor(fanColors[f]);
+                for (int l = 0; l < kLedsPerFan; ++l) {
+                    const int off = 2 + (f * kLedsPerFan + l) * 3;
+                    colBuf[off + 0] = c.r;
+                    colBuf[off + 1] = c.b;
+                    colBuf[off + 2] = c.g;
+                }
+            }
+            if (m_hid.write(colBuf, sizeof(colBuf)) <= 0) ok = false;
+            QThread::msleep(5);
+
+            uint8_t commitBuf[353] {};
+            commitBuf[0] = kReportId;
+            commitBuf[1] = static_cast<uint8_t>(0x10 + ch);
+            commitBuf[2] = 0x01;
+            commitBuf[3] = 0x02;
+            commitBuf[4] = 0x00;
+            commitBuf[5] = 0x00;
+            if (m_hid.write(commitBuf, sizeof(commitBuf)) <= 0) ok = false;
+            QThread::msleep(5);
+        }
     }
 
     if (ok && !colors.isEmpty())
@@ -133,27 +308,19 @@ void scanLianLiDevices(const QVector<HidDeviceEntry> &hidEntries,
     for (const auto &entry : hidEntries) {
         if (entry.vendorId != kLianLiVendorId)
             continue;
-        // Restrict strictly to UNI Hub SL (0xA100); other Lian Li PIDs use distinct packet protocols.
-        if (entry.productId != kLianLiUniHubSlPid) {
-            if (entry.productId == 0x7750 || (entry.productId >= 0xA101 && entry.productId <= 0xA105)) {
-                diagnostics.append({
-                    QStringLiteral("info"),
-                    QStringLiteral("Lian Li UNI Hub (0cf2:%1)").arg(entry.productId, 4, 16, QChar('0')),
-                    QStringLiteral("Detected Lian Li hub variant on %1 that requires a dedicated protocol handler.").arg(entry.devPath),
-                    QStringLiteral("Currently only UNI Hub SL (0cf2:a100) is driven natively."),
-                });
-            }
+        const auto *variant = findLianLiVariant(entry.productId);
+        if (!variant)
             continue;
-        }
         if (entry.usagePage != 0 && (entry.usagePage != 0xFF72 || entry.usage != 0xA1))
             continue;
 
         if (!entry.readable || !entry.writable) {
             diagnostics.append({
                 QStringLiteral("error"),
-                QStringLiteral("Lian Li UNI Hub - SL"),
+                QString::fromLatin1(variant->name),
                 QStringLiteral("Permission denied on %1").arg(entry.devPath),
-                QStringLiteral("Install udev uaccess rules for 0cf2:a100 and replug or reload udev."),
+                QStringLiteral("Install udev uaccess rules for 0cf2:%1 and replug or reload udev.")
+                    .arg(entry.productId, 4, 16, QChar('0')),
             });
             continue;
         }
@@ -162,7 +329,7 @@ void scanLianLiDevices(const QVector<HidDeviceEntry> &hidEntries,
         if (!hid.open(entry.devPath)) {
             diagnostics.append({
                 QStringLiteral("warning"),
-                QStringLiteral("Lian Li UNI Hub - SL"),
+                QString::fromLatin1(variant->name),
                 QStringLiteral("Could not open %1").arg(entry.devPath),
                 QStringLiteral("Check whether another RGB daemon holds exclusive access."),
             });
@@ -170,9 +337,11 @@ void scanLianLiDevices(const QVector<HidDeviceEntry> &hidEntries,
         }
 
         RgbDeviceInfo info;
-        const QString stableKey = entry.serial.isEmpty() ? QStringLiteral("0cf2:a100") : entry.serial;
+        const QString stableKey = entry.serial.isEmpty()
+            ? QStringLiteral("0cf2:%1").arg(entry.productId, 4, 16, QChar('0'))
+            : entry.serial;
         info.id = QStringLiteral("lianli:%1").arg(stableKey);
-        info.name = QStringLiteral("Lian Li UNI Hub - SL");
+        info.name = QString::fromLatin1(variant->name);
         info.vendor = QStringLiteral("Lian Li");
         info.driver = QStringLiteral("lianli_unihub");
         info.category = DeviceCategory::FanHub;
@@ -186,9 +355,9 @@ void scanLianLiDevices(const QVector<HidDeviceEntry> &hidEntries,
             info.zones.append({
                 QStringLiteral("ch%1").arg(ch),
                 QStringLiteral("Channel %1").arg(ch),
-                kMaxFansPerChannel,
+                variant->maxFans,
                 0,
-                kMaxFansPerChannel,
+                variant->maxFans,
                 true,
             });
         }

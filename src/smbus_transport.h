@@ -37,14 +37,18 @@ public:
     bool setSlaveAddress(uint8_t addr);
 
     // Safe read-only SMBus operations.
+    int readByte(uint8_t addr);
     int readByteData(uint8_t addr, uint8_t command);
     int readWordData(uint8_t addr, uint8_t command);
+    int readI2cBlockData(uint8_t addr, uint8_t command, uint8_t *outBuf, uint8_t len);
 
     // SMBus write operations.
+    bool writeByte(uint8_t addr, uint8_t value);
     bool writeByteData(uint8_t addr, uint8_t command, uint8_t value);
     bool writeWordData(uint8_t addr, uint8_t command, uint16_t value);
     bool writeBlockData(uint8_t addr, uint8_t command, const uint8_t *data, uint8_t len);
     bool writeI2cBlockData(uint8_t addr, uint8_t command, const uint8_t *data, uint8_t len);
+    bool writeRawI2c(uint8_t addr, const uint8_t *data, size_t len);
 
 private:
     int m_fd = -1;
