@@ -1,0 +1,172 @@
+#pragma once
+
+#include <QColor>
+#include <QString>
+#include <QVector>
+#include <cstdint>
+
+struct RgbColor {
+    uint8_t r = 0;
+    uint8_t g = 0;
+    uint8_t b = 0;
+
+    bool operator==(const RgbColor &o) const {
+        return r == o.r && g == o.g && b == o.b;
+    }
+    bool operator!=(const RgbColor &o) const { return !(*this == o); }
+
+    QColor toQColor() const { return QColor(r, g, b); }
+    QString toHex() const { return toQColor().name(QColor::HexRgb).toUpper(); }
+
+    static RgbColor fromQColor(const QColor &c) {
+        if (!c.isValid())
+            return {0, 0, 0};
+        return {
+            static_cast<uint8_t>(c.red()),
+            static_cast<uint8_t>(c.green()),
+            static_cast<uint8_t>(c.blue()),
+        };
+    }
+
+    static RgbColor fromHex(const QString &hex, RgbColor fallback = {0, 0, 0}) {
+        QString s = hex.trimmed();
+        if (!s.startsWith('#') && (s.size() == 6 || s.size() == 3))
+            s.prepend('#');
+        const QColor c(s);
+        return c.isValid() ? fromQColor(c) : fallback;
+    }
+
+    RgbColor scaled(int brightnessPercent) const {
+        const int clamped = qBound(0, brightnessPercent, 100);
+        return {
+            static_cast<uint8_t>((int(r) * clamped) / 100),
+            static_cast<uint8_t>((int(g) * clamped) / 100),
+            static_cast<uint8_t>((int(b) * clamped) / 100),
+        };
+    }
+};
+
+enum class DeviceCategory {
+    Motherboard,
+    Gpu,
+    Memory,
+    FanHub,
+    Cooler,
+    LedStrip,
+    Peripheral,
+    SystemLed,
+};
+
+inline QString categoryKey(DeviceCategory cat) {
+    switch (cat) {
+    case DeviceCategory::Motherboard: return QStringLiteral("motherboard");
+    case DeviceCategory::Gpu:         return QStringLiteral("gpu");
+    case DeviceCategory::Memory:      return QStringLiteral("memory");
+    case DeviceCategory::FanHub:      return QStringLiteral("fanhub");
+    case DeviceCategory::Cooler:      return QStringLiteral("cooler");
+    case DeviceCategory::LedStrip:    return QStringLiteral("ledstrip");
+    case DeviceCategory::Peripheral:  return QStringLiteral("peripheral");
+    case DeviceCategory::SystemLed:   return QStringLiteral("systemled");
+    }
+    return QStringLiteral("ledstrip");
+}
+
+struct RgbZone {
+    QString id;
+    QString name;
+    int ledCount = 0;
+    int minLeds = 0;
+    int maxLeds = 0;
+    bool resizable = false;
+};
+
+struct RgbDeviceInfo {
+    QString id;            // Stable key across boots when possible (driver:serial or driver:bus)
+    QString name;
+    QString vendor;
+    QString driver;
+    DeviceCategory category = DeviceCategory::LedStrip;
+    QString transport;     // "USB HID", "I2C SMBus", "Sysfs"
+    QString location;      // e.g. "/dev/hidraw8", "/dev/i2c-1 @ 0x58"
+    QString firmware;
+    QString serial;
+    QVector<RgbZone> zones;
+    bool autoConfigured = true;
+    bool enabled = true;
+    bool syncWithGlobal = true;
+    RgbColor customColor{255, 0, 255};
+    RgbColor previewColor{0, 0, 0};
+
+    int totalLeds() const {
+        int total = 0;
+        for (const auto &z : zones)
+            total += z.ledCount;
+        return total;
+    }
+};
+
+struct HardwareDiagnostic {
+    QString severity; // "info", "warning", "error"
+    QString source;   // Device or subsystem name
+    QString message;  // Human-readable explanation
+    QString hint;     // Actionable fix (e.g. udev/i2c hint)
+};
+
+enum class EffectId {
+    Off = 0,
+    ThemeSync = 1,
+    Static = 2,
+    Breathing = 3,
+    RainbowWave = 4,
+    SpectrumCycle = 5,
+    ColorShift = 6,
+    Runway = 7,
+};
+
+inline QString effectIdToString(EffectId id) {
+    switch (id) {
+    case EffectId::Off:           return QStringLiteral("off");
+    case EffectId::ThemeSync:     return QStringLiteral("theme");
+    case EffectId::Static:        return QStringLiteral("static");
+    case EffectId::Breathing:     return QStringLiteral("breathing");
+    case EffectId::RainbowWave:   return QStringLiteral("rainbow");
+    case EffectId::SpectrumCycle: return QStringLiteral("spectrum");
+    case EffectId::ColorShift:    return QStringLiteral("shift");
+    case EffectId::Runway:        return QStringLiteral("runway");
+    }
+    return QStringLiteral("off");
+}
+
+inline EffectId effectIdFromString(const QString &name, bool *ok = nullptr) {
+    const QString s = name.trimmed().toLower();
+    auto match = [&](EffectId id) {
+        if (ok) *ok = true;
+        return id;
+    };
+    if (s == "off" || s == "black")                return match(EffectId::Off);
+    if (s == "theme" || s == "themesync")          return match(EffectId::ThemeSync);
+    if (s == "static" || s == "solid" || s == "direct") return match(EffectId::Static);
+    if (s == "breathing" || s == "breathe")        return match(EffectId::Breathing);
+    if (s == "rainbow" || s == "rainbowwave" || s == "wave") return match(EffectId::RainbowWave);
+    if (s == "spectrum" || s == "spectrumcycle" || s == "cycle") return match(EffectId::SpectrumCycle);
+    if (s == "shift" || s == "colorshift")         return match(EffectId::ColorShift);
+    if (s == "runway" || s == "chase")             return match(EffectId::Runway);
+    if (ok) *ok = false;
+    return EffectId::Static;
+}
+
+inline bool effectIsAnimated(EffectId id) {
+    switch (id) {
+    case EffectId::Breathing:
+    case EffectId::RainbowWave:
+    case EffectId::SpectrumCycle:
+    case EffectId::ColorShift:
+    case EffectId::Runway:
+        return true;
+    case EffectId::Off:
+    case EffectId::ThemeSync:
+    case EffectId::Static:
+        return false;
+    }
+    return false;
+}
