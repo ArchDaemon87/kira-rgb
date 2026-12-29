@@ -8,12 +8,12 @@ import qs.Ui
 
 BarWidget {
   id: root
-  moduleName: "local.omargb"
+  moduleName: "local.lyra"
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
   readonly property string home: Quickshell.env("HOME") || ""
-  readonly property string omargbBin: root.home + "/.local/bin/omargb"
+  readonly property string lyraBin: root.home + "/.local/bin/lyra"
   readonly property int chipRadius: Math.min(4, Style.cornerRadius)
   readonly property color onAccentColor: {
     var c = Commons.Color.accent
@@ -101,17 +101,17 @@ BarWidget {
     }
   }
 
-  function runOmargb(args) {
+  function runLyra(args) {
     if (cmdProc.running)
       cmdProc.running = false
-    cmdProc.command = [root.omargbBin].concat(args)
+    cmdProc.command = [root.lyraBin].concat(args)
     cmdProc.running = true
   }
 
   function openStudio() {
     root.popupOpen = false
     if (!guiProc.running) {
-      guiProc.command = [root.omargbBin, "open"]
+      guiProc.command = [root.lyraBin, "open"]
       guiProc.running = true
     }
   }
@@ -120,7 +120,7 @@ BarWidget {
 
   FileView {
     id: statusFile
-    path: root.home + "/.local/state/omargb/status.json"
+    path: root.home + "/.local/state/lyra/status.json"
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
@@ -129,13 +129,13 @@ BarWidget {
 
   Process {
     id: cmdProc
-    command: [root.omargbBin, "status"]
+    command: [root.lyraBin, "status"]
     onExited: statusFile.reload()
   }
 
   Process {
     id: guiProc
-    command: [root.omargbBin, "open"]
+    command: [root.lyraBin, "open"]
   }
 
   BarIconButton {
@@ -149,7 +149,7 @@ BarWidget {
                  : strings.t("tooltip.off")
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.RightButton) {
-        root.runOmargb(["toggle"])
+        root.runLyra(["toggle"])
       } else if (mouseButton === Qt.MiddleButton) {
         root.openStudio()
       } else {
@@ -162,7 +162,7 @@ BarWidget {
       var nextVal = Math.max(0, Math.min(100, root.brightness + step))
       if (nextVal !== root.brightness) {
         root.brightness = nextVal
-        root.runOmargb(["brightness", String(nextVal)])
+        root.runLyra(["brightness", String(nextVal)])
       }
     }
   }
@@ -201,7 +201,7 @@ BarWidget {
 
           Text {
             textFormat: Text.PlainText
-            text: "OmaRGB"
+            text: "Lyra"
             color: Commons.Color.popups.text
             font.family: Style.font.family
             font.pixelSize: Style.font.subtitle
@@ -242,7 +242,7 @@ BarWidget {
 
           MouseArea {
             anchors.fill: parent
-            onClicked: root.runOmargb(["toggle"])
+            onClicked: root.runLyra(["toggle"])
           }
         }
       }
@@ -279,7 +279,7 @@ BarWidget {
 
             MouseArea {
               anchors.fill: parent
-              onClicked: root.runOmargb(modelData.cmd)
+              onClicked: root.runLyra(modelData.cmd)
             }
           }
         }
@@ -339,7 +339,7 @@ BarWidget {
 
               MouseArea {
                 anchors.fill: parent
-                onClicked: root.runOmargb(["effect", modelData.key, "--theme-colors"])
+                onClicked: root.runLyra(["effect", modelData.key, "--theme-colors"])
               }
             }
           }
@@ -400,7 +400,7 @@ BarWidget {
                 anchors.fill: parent
                 onClicked: {
                   root.brightness = modelData
-                  root.runOmargb(["brightness", String(modelData)])
+                  root.runLyra(["brightness", String(modelData)])
                 }
               }
             }
@@ -469,13 +469,13 @@ BarWidget {
 
             MouseArea {
               anchors.fill: parent
-              onClicked: root.runOmargb(["device", modelData.id, modelData.devEnabled ? "--disable" : "--enable"])
+              onClicked: root.runLyra(["device", modelData.id, modelData.devEnabled ? "--disable" : "--enable"])
             }
           }
         }
       }
 
-      // Open full OmaRGB Studio button
+      // Open full Lyra Studio button
       Rectangle {
         width: parent.width
         height: Style.space(32)

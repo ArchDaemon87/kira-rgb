@@ -16,26 +16,26 @@
 namespace {
 
 void printUsage(QTextStream &out) {
-    out << "OmaRGB " << QCoreApplication::applicationVersion()
+    out << "Lyra " << QCoreApplication::applicationVersion()
         << " — Modern Omarchy RGB lighting controller\n\n"
         << "Usage:\n"
-        << "  omargb [open]                                Open the graphical window\n"
-        << "  omargb daemon                                Run background lighting daemon & IPC service\n"
-        << "  omargb scan [--json]                         Scan and inspect RGB hardware\n"
-        << "  omargb status [--json]                       Show current lighting state and devices\n"
-        << "  omargb symphony [--brightness N] [--json]    Multi-color Omarchy Theme Symphony across components\n"
-        << "  omargb theme [--brightness N] [--json]       Solid Omarchy desktop theme accent across all devices\n"
-        << "  omargb off [--json]                          Turn all RGB lighting off\n"
-        << "  omargb toggle [--json]                       Toggle Lights Off / On\n"
-        << "  omargb restore [--json]                      Re-apply saved lighting state to all devices\n"
-        << "  omargb brightness <0-100> [--json]           Set global brightness percentage\n"
-        << "  omargb color <hex> [--device <name>] [--brightness N] [--json]\n"
-        << "  omargb effect <name> [--theme-colors|--color <hex>] [--color2 <hex>] [--brightness N] [--speed N] [--json]\n"
-        << "  omargb device <name> [--effect <name>] [--role accent|secondary|tertiary|palette]\n"
-        << "                       [--color <hex>] [--color2 <hex>] [--speed N]\n"
-        << "                       [--enable|--disable] [--sync|--custom] [--apply-category] [--json]\n"
-        << "  omargb profile [list | save <name> | delete <name> | <name>] [--json]\n"
-        << "  omargb --version | --help                    Show version or help\n\n"
+        << "  lyra [open]                                  Open the graphical window\n"
+        << "  lyra daemon                                  Run background lighting daemon & IPC service\n"
+        << "  lyra scan [--json]                           Scan and inspect RGB hardware\n"
+        << "  lyra status [--json]                         Show current lighting state and devices\n"
+        << "  lyra symphony [--brightness N] [--json]      Multi-color Omarchy Theme Symphony across components\n"
+        << "  lyra theme [--brightness N] [--json]         Solid Omarchy desktop theme accent across all devices\n"
+        << "  lyra off [--json]                            Turn all RGB lighting off\n"
+        << "  lyra toggle [--json]                         Toggle Lights Off / On\n"
+        << "  lyra restore [--json]                        Re-apply saved lighting state to all devices\n"
+        << "  lyra brightness <0-100> [--json]             Set global brightness percentage\n"
+        << "  lyra color <hex> [--device <name>] [--brightness N] [--json]\n"
+        << "  lyra effect <name> [--theme-colors|--color <hex>] [--color2 <hex>] [--brightness N] [--speed N] [--json]\n"
+        << "  lyra device <name> [--effect <name>] [--role accent|secondary|tertiary|palette]\n"
+        << "                     [--color <hex>] [--color2 <hex>] [--speed N]\n"
+        << "                     [--enable|--disable] [--sync|--custom] [--apply-category] [--json]\n"
+        << "  lyra profile [list | save <name> | delete <name> | <name>] [--json]\n"
+        << "  lyra --version | --help                      Show version or help\n\n"
         << "Effects:\n"
         << "  off, symphony, theme, static, breathing, gradient, comet, rain,\n"
         << "  starry, aurora, visor, marquee, runway, shift, plasma, rainbow, spectrum\n";
@@ -103,7 +103,7 @@ bool isHeadlessCliInvocation(int argc, char *argv[]) {
     if (argc <= 1)
         return false;
     const QString first = QString::fromLocal8Bit(argv[1]).trimmed();
-    // Only bare `omargb`, `omargb open`, or `--gui` launch the graphical window.
+    // Only bare `lyra`, `lyra open`, or `--gui` launch the graphical window.
     if (first == "open" || first == "--gui")
         return false;
     return true;
@@ -167,7 +167,7 @@ int runCli(const QStringList &args,
             printUsage(outStream);
             return finalize(0);
         } else if (a == "-v" || a == "--version" || a == "version") {
-            outStream << "omargb " << QCoreApplication::applicationVersion() << "\n";
+            outStream << "lyra " << QCoreApplication::applicationVersion() << "\n";
             return finalize(0);
         } else if (a.startsWith("--")) {
             const int eq = a.indexOf('=');
@@ -280,7 +280,7 @@ int runCli(const QStringList &args,
         hasBrightness = true;
     } else if (cmd == "color") {
         if (pos.size() < 2) {
-            errStream << "Error: color requires a hex value (e.g. omargb color #FF00FF)\n";
+            errStream << "Error: color requires a hex value (e.g. lyra color #FF00FF)\n";
             return finalize(1);
         }
         if (!validateHex(pos[1], QStringLiteral("color")))
@@ -314,7 +314,7 @@ int runCli(const QStringList &args,
     }
 
     // Fast path: if the real daemon is running (and we are not inside an isolated unit test),
-    // dispatch over $XDG_RUNTIME_DIR/omargb.sock for <5 ms zero-contention control.
+    // dispatch over $XDG_RUNTIME_DIR/lyra.sock for <5 ms zero-contention control.
     const bool allowDaemon = (!scannerOverride && configDirOverride.isEmpty());
     QJsonObject daemonState;
     if (allowDaemon

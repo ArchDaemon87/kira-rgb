@@ -1,11 +1,11 @@
 [Desktop Entry]
 Type=Application
-Name=OmaRGB
-Name[da]=OmaRGB
+Name=Lyra
+Name[da]=Lyra
 Comment=Modern RGB lighting control with automatic hardware setup and Omarchy theme sync
 Comment[da]=Moderne RGB-lysstyring med automatisk hardwareopsætning og Omarchy-temasynkronisering
-Exec=omargb open
-Icon=omargb
+Exec=lyra open
+Icon=lyra
 Terminal=false
 Categories=Utility;HardwareSettings;
-StartupWMClass=omargb
+StartupWMClass=lyra
