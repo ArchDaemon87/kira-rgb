@@ -28,6 +28,8 @@ struct LightingProfile {
     bool useThemeColors = true;
     RgbColor primary{255, 0, 255};
     RgbColor secondary{255, 255, 0};
+    QStringList themeColorKeys = {QStringLiteral("accent"), QStringLiteral("secondary")};
+    QVector<RgbColor> customColors = {{255, 0, 255}, {255, 255, 0}};
     int brightness = 100;
     int speed = 50;
 };
@@ -41,6 +43,8 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList diagnostics READ diagnostics NOTIFY diagnosticsChanged)
     Q_PROPERTY(QVariantList profiles READ profiles NOTIFY profilesChanged)
     Q_PROPERTY(QVariantList themePaletteSwatches READ themePaletteSwatches NOTIFY themePaletteChanged)
+    Q_PROPERTY(QVariantList activeColors READ activeColors NOTIFY lightingChanged)
+    Q_PROPERTY(QVariantList availableThemeColors READ availableThemeColors NOTIFY themePaletteChanged)
 
     Q_PROPERTY(int deviceCount READ deviceCount NOTIFY devicesChanged)
     Q_PROPERTY(int totalLeds READ totalLeds NOTIFY devicesChanged)
@@ -82,6 +86,8 @@ public:
     QVariantList diagnostics() const;
     QVariantList profiles() const;
     QVariantList themePaletteSwatches() const;
+    QVariantList activeColors() const;
+    QVariantList availableThemeColors() const;
 
     int deviceCount() const;
     int totalLeds() const;
@@ -139,6 +145,9 @@ public:
     Q_INVOKABLE void setEffectByName(const QString &name);
     Q_INVOKABLE void setPrimaryColor(const QString &hex);
     Q_INVOKABLE void setSecondaryColor(const QString &hex);
+    Q_INVOKABLE void addColor(const QString &hexOrKey = {});
+    Q_INVOKABLE void removeColor(int index);
+    Q_INVOKABLE void setColorAt(int index, const QString &hexOrKey);
     Q_INVOKABLE void setBrightness(int percent);
     Q_INVOKABLE void setSpeed(int percent);
 
@@ -150,6 +159,9 @@ public:
     Q_INVOKABLE void setDeviceThemeRole(const QString &deviceId, const QString &role);
     Q_INVOKABLE void setDeviceCustomColor(const QString &deviceId, const QString &hex);
     Q_INVOKABLE void setDeviceCustomSecondaryColor(const QString &deviceId, const QString &hex);
+    Q_INVOKABLE void addDeviceColor(const QString &deviceId, const QString &hexOrKey = {});
+    Q_INVOKABLE void removeDeviceColor(const QString &deviceId, int index);
+    Q_INVOKABLE void setDeviceColorAt(const QString &deviceId, int index, const QString &hexOrKey);
     Q_INVOKABLE void setDeviceSpeed(const QString &deviceId, int speed);
     Q_INVOKABLE void applyDeviceSettingsToCategory(const QString &deviceId);
     Q_INVOKABLE void resetAllDevicesToSync();
@@ -182,10 +194,14 @@ private:
         ColorSource colorSource = ColorSource::Theme;
         bool hasThemeRole = false;
         ThemeRole themeRole = ThemeRole::Accent;
+        bool hasThemeKeys = false;
+        QStringList themeColorKeys;
         bool hasCustomColor = false;
         RgbColor customColor{255, 0, 255};
         bool hasCustomSecondary = false;
         RgbColor customSecondary{255, 255, 0};
+        bool hasCustomColors = false;
+        QVector<RgbColor> customColors;
         bool hasSpeed = false;
         int speed = 50;
         QMap<QString, int> zoneSizes;
@@ -210,6 +226,8 @@ private:
     FrameReport applyFrameNowLocked(const EffectParams &params,
                                     const ThemeRoles &themeRoles,
                                     bool useThemeColors,
+                                    const QStringList &globalThemeKeys,
+                                    const QVector<RgbColor> &globalCustomColors,
                                     const QMap<QString, SavedDeviceOverride> &overrides,
                                     double globalPhase,
                                     const QMap<QString, double> &devicePhases);
@@ -234,6 +252,7 @@ private:
     QVariantList m_remoteDevices;
     QVariantList m_remoteDiagnostics;
     QVariantList m_remoteProfiles;
+    QVariantList m_remoteActiveColors;
     int m_remoteTotalLeds = 0;
 
     mutable QMutex m_hwMutex;
@@ -251,6 +270,8 @@ private:
     bool m_useThemeColors = true;
     RgbColor m_primary{255, 0, 255};
     RgbColor m_secondary{255, 255, 0};
+    QStringList m_themeColorKeys = {QStringLiteral("accent"), QStringLiteral("secondary")};
+    QVector<RgbColor> m_customColors = {{255, 0, 255}, {255, 255, 0}};
     ThemeRoles m_themeRoles;
     int m_brightness = 100;
     int m_speed = 50;

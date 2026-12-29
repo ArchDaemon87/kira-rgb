@@ -441,9 +441,16 @@ private slots:
         Backend backend(&theme, std::make_unique<FakeScanner>(log), cfgDir.path(), false);
         backend.scanHardwareSync();
 
-        // Assign independent per-device Rain + Theme Tertiary role on Lian Li, persist, and reload.
+        // Assign independent per-device Comet + Theme Tertiary role + dynamic add/remove colors, persist, and reload.
+        QCOMPARE(backend.activeColors().size(), 2); // Default is 2 colors (Primary & Secondary).
+        backend.addColor();
+        QCOMPARE(backend.activeColors().size(), 3);
+        backend.removeColor(2);
+        QCOMPARE(backend.activeColors().size(), 2);
+
         backend.setDeviceEffectByName("lianli:6243168001", "comet");
         backend.setDeviceThemeRole("lianli:6243168001", "tertiary");
+        backend.addDeviceColor("lianli:6243168001", "blue");
         backend.setDeviceSpeed("lianli:6243168001", 72);
         backend.saveConfigNow();
 
@@ -457,6 +464,7 @@ private slots:
                 QCOMPARE(m.value("syncWithGlobal").toBool(), false);
                 QCOMPARE(m.value("deviceEffectKey").toString(), QString("comet"));
                 QCOMPARE(m.value("themeRole").toString(), QString("tertiary"));
+                QCOMPARE(m.value("activeColors").toList().size(), 3);
                 QCOMPARE(m.value("deviceSpeed").toInt(), 72);
                 foundCustom = true;
             }

@@ -31,7 +31,79 @@ uint32_t stableSeed(const QString &s) {
     return h;
 }
 
-QVariantMap deviceInfoToMap(const RgbDeviceInfo &d, EffectId globalEffect) {
+constexpr int kMaxColorStops = 8;
+
+QVariantList buildActiveColorsList(ColorSource source,
+                                   const QStringList &themeKeys,
+                                   const QVector<RgbColor> &customColors,
+                                   const ThemeRoles &themeRoles) {
+    QVariantList out;
+    if (source == ColorSource::Custom) {
+        const QVector<RgbColor> cols = customColors.isEmpty()
+                                           ? QVector<RgbColor>{{255, 0, 255}, {255, 255, 0}}
+                                           : customColors;
+        for (int i = 0; i < cols.size(); ++i) {
+            const QString hex = cols[i].toHex();
+            out.append(QVariantMap{
+                {QStringLiteral("index"), i},
+                {QStringLiteral("key"), hex},
+                {QStringLiteral("hex"), hex},
+            });
+        }
+        return out;
+    }
+
+    const QStringList keys = themeKeys.isEmpty()
+                                 ? QStringList{QStringLiteral("accent"), QStringLiteral("secondary")}
+                                 : themeKeys;
+    for (int i = 0; i < keys.size(); ++i) {
+        const RgbColor c = resolveThemeKey(themeRoles, keys[i]);
+        out.append(QVariantMap{
+            {QStringLiteral("index"), i},
+            {QStringLiteral("key"), keys[i]},
+            {QStringLiteral("hex"), c.toHex()},
+        });
+    }
+    return out;
+}
+
+QString nextUnusedThemeKey(const QStringList &existing, const ThemeRoles &roles) {
+    for (const QString &k : roles.orderedKeys) {
+        if (!existing.contains(k, Qt::CaseInsensitive))
+            return k;
+    }
+    static const QStringList fallbacks = {
+        QStringLiteral("tertiary"), QStringLiteral("blue"),   QStringLiteral("red"),
+        QStringLiteral("yellow"),   QStringLiteral("green"),  QStringLiteral("orange"),
+        QStringLiteral("magenta"),  QStringLiteral("cyan"),   QStringLiteral("accent"),
+    };
+    for (const QString &k : fallbacks) {
+        if (!existing.contains(k, Qt::CaseInsensitive))
+            return k;
+    }
+    return QStringLiteral("tertiary");
+}
+
+RgbColor nextUnusedCustomColor(const QVector<RgbColor> &existing, const ThemeRoles &roles) {
+    for (const RgbColor &c : roles.palette) {
+        if (!existing.contains(c))
+            return c;
+    }
+    static const QVector<RgbColor> fallbacks = {
+        {0xE6, 0x95, 0xFF}, {0x00, 0xE5, 0xFF}, {0xFF, 0x6D, 0x79},
+        {0xA3, 0xE7, 0x78}, {0xFF, 0xCD, 0x69}, {0x8E, 0xA6, 0xFF},
+    };
+    for (const RgbColor &c : fallbacks) {
+        if (!existing.contains(c))
+            return c;
+    }
+    return roles.tertiary;
+}
+
+QVariantMap deviceInfoToMap(const RgbDeviceInfo &d,
+                            EffectId globalEffect,
+                            const ThemeRoles &themeRoles,
+                            const QStringList &globalThemeKeys) {
     QVariantList zoneList;
     for (int i = 0; i < d.zones.size(); ++i) {
         const auto &z = d.zones[i];
@@ -55,6 +127,22 @@ QVariantMap deviceInfoToMap(const RgbDeviceInfo &d, EffectId globalEffect) {
     const ThemeRole effectiveRole = !d.syncWithGlobal
                                         ? d.themeRole
                                         : (globalEffect == EffectId::ThemeSymphony ? sym.role : ThemeRole::Accent);
+
+    QStringList shownThemeKeys = d.themeColorKeys;
+    if (d.syncWithGlobal && globalEffect == EffectId::ThemeSymphony) {
+        shownThemeKeys = sym.themeKeys;
+        if (globalThemeKeys.size() == 1) {
+            shownThemeKeys = shownThemeKeys.mid(0, 1);
+        } else if (globalThemeKeys.size() > 2) {
+            for (int i = 2; i < globalThemeKeys.size(); ++i)
+                shownThemeKeys.append(globalThemeKeys[i]);
+        }
+    }
+    const QVariantList devColors = buildActiveColorsList(
+        d.syncWithGlobal ? ColorSource::Theme : d.colorSource,
+        shownThemeKeys,
+        d.customColors,
+        themeRoles);
 
     return QVariantMap{
         {QStringLiteral("id"), d.id},
@@ -81,6 +169,7 @@ QVariantMap deviceInfoToMap(const RgbDeviceInfo &d, EffectId globalEffect) {
         {QStringLiteral("symphonyRole"), themeRoleToString(sym.role)},
         {QStringLiteral("customColor"), d.customColor.toHex()},
         {QStringLiteral("customSecondaryColor"), d.customSecondaryColor.toHex()},
+        {QStringLiteral("activeColors"), devColors},
         {QStringLiteral("deviceSpeed"), d.deviceSpeed},
         {QStringLiteral("previewColor"), d.previewColor.toHex()},
         {QStringLiteral("writeOk"), d.writeOk},
@@ -273,6 +362,7 @@ void Backend::applyRemoteState(const QJsonObject &s) {
     m_remoteDevices = s.value(QStringLiteral("devices")).toArray().toVariantList();
     m_remoteDiagnostics = s.value(QStringLiteral("diagnostics")).toArray().toVariantList();
     m_remoteProfiles = s.value(QStringLiteral("profiles")).toArray().toVariantList();
+    m_remoteActiveColors = s.value(QStringLiteral("activeColors")).toArray().toVariantList();
     m_deviceErrors = s.value(QStringLiteral("deviceErrors")).toObject().toVariantMap();
 
     QVariantMap previews;
@@ -335,7 +425,7 @@ QVariantList Backend::devices() const {
     QVariantList out;
     out.reserve(m_deviceSnapshots.size());
     for (const auto &d : m_deviceSnapshots)
-        out.append(deviceInfoToMap(d, m_effect));
+        out.append(deviceInfoToMap(d, m_effect, m_themeRoles, m_themeColorKeys));
     return out;
 }
 
@@ -415,6 +505,27 @@ QVariantList Backend::themePaletteSwatches() const {
     return out;
 }
 
+QVariantList Backend::activeColors() const {
+    if (m_remoteMode && !m_remoteActiveColors.isEmpty())
+        return m_remoteActiveColors;
+    return buildActiveColorsList(m_useThemeColors ? ColorSource::Theme : ColorSource::Custom,
+                                 m_themeColorKeys,
+                                 m_customColors,
+                                 m_themeRoles);
+}
+
+QVariantList Backend::availableThemeColors() const {
+    QVariantList out;
+    for (const QString &key : m_themeRoles.orderedKeys) {
+        const RgbColor c = resolveThemeKey(m_themeRoles, key);
+        out.append(QVariantMap{
+            {QStringLiteral("key"), key},
+            {QStringLiteral("hex"), c.toHex()},
+        });
+    }
+    return out;
+}
+
 int Backend::deviceCount() const {
     return m_remoteMode ? m_remoteDevices.size() : m_deviceSnapshots.size();
 }
@@ -442,6 +553,7 @@ QJsonObject Backend::stateJson() const {
     obj.insert(QStringLiteral("themeAccent"), themeAccentColor());
     obj.insert(QStringLiteral("themeSecondary"), themeSecondaryColor());
     obj.insert(QStringLiteral("themeTertiary"), themeTertiaryColor());
+    obj.insert(QStringLiteral("activeColors"), QJsonArray::fromVariantList(activeColors()));
     obj.insert(QStringLiteral("brightness"), brightness());
     obj.insert(QStringLiteral("speed"), speed());
     obj.insert(QStringLiteral("deviceCount"), deviceCount());
@@ -496,9 +608,12 @@ EffectParams Backend::currentEffectParams() const {
     p.effect = m_effect;
     p.brightness = m_brightness;
     p.speed = m_speed;
-    const ColorSource globalSrc = m_useThemeColors ? ColorSource::Theme : ColorSource::Custom;
-    const ThemeRole globalRole = (m_effect == EffectId::ThemeSync) ? ThemeRole::Accent : ThemeRole::Palette;
-    applyRolePalette(p, globalSrc, globalRole, m_themeRoles, m_primary, m_secondary);
+    const QVector<RgbColor> stops = resolveActiveColors(
+        m_useThemeColors ? ColorSource::Theme : ColorSource::Custom,
+        m_themeColorKeys,
+        m_customColors,
+        m_themeRoles);
+    applyColorStops(p, stops, m_themeRoles);
     return p;
 }
 
@@ -583,6 +698,33 @@ void Backend::loadConfig() {
             m_useThemeColors = root.value(QStringLiteral("useThemeColors")).toBool(true);
             m_primary = RgbColor::fromHex(root.value(QStringLiteral("primaryColor")).toString(), m_primary);
             m_secondary = RgbColor::fromHex(root.value(QStringLiteral("secondaryColor")).toString(), m_secondary);
+            if (root.contains(QStringLiteral("themeColorKeys")) && root.value(QStringLiteral("themeColorKeys")).isArray()) {
+                QStringList loaded;
+                for (const auto &v : root.value(QStringLiteral("themeColorKeys")).toArray()) {
+                    const QString k = v.toString().trimmed();
+                    if (!k.isEmpty() && loaded.size() < kMaxColorStops)
+                        loaded.append(k);
+                }
+                if (!loaded.isEmpty())
+                    m_themeColorKeys = loaded;
+            }
+            if (root.contains(QStringLiteral("customColors")) && root.value(QStringLiteral("customColors")).isArray()) {
+                QVector<RgbColor> loaded;
+                for (const auto &v : root.value(QStringLiteral("customColors")).toArray()) {
+                    bool ok = false;
+                    const RgbColor c = RgbColor::fromHex(v.toString(), {}, &ok);
+                    if (ok && loaded.size() < kMaxColorStops)
+                        loaded.append(c);
+                }
+                if (!loaded.isEmpty()) {
+                    m_customColors = loaded;
+                    m_primary = m_customColors[0];
+                    if (m_customColors.size() >= 2)
+                        m_secondary = m_customColors[1];
+                }
+            } else {
+                m_customColors = {m_primary, m_secondary};
+            }
             m_brightness = qBound(0, root.value(QStringLiteral("brightness")).toInt(100), 100);
             m_speed = qBound(1, root.value(QStringLiteral("speed")).toInt(50), 100);
 
@@ -622,6 +764,18 @@ void Backend::loadConfig() {
                         ov.themeRole = role;
                     }
                 }
+                if (dObj.contains(QStringLiteral("themeColorKeys")) && dObj.value(QStringLiteral("themeColorKeys")).isArray()) {
+                    QStringList loaded;
+                    for (const auto &v : dObj.value(QStringLiteral("themeColorKeys")).toArray()) {
+                        const QString k = v.toString().trimmed();
+                        if (!k.isEmpty() && loaded.size() < kMaxColorStops)
+                            loaded.append(k);
+                    }
+                    if (!loaded.isEmpty()) {
+                        ov.hasThemeKeys = true;
+                        ov.themeColorKeys = loaded;
+                    }
+                }
                 if (dObj.contains(QStringLiteral("customColor"))) {
                     ov.hasCustomColor = true;
                     ov.customColor = RgbColor::fromHex(dObj.value(QStringLiteral("customColor")).toString(), {255, 0, 255});
@@ -629,6 +783,19 @@ void Backend::loadConfig() {
                 if (dObj.contains(QStringLiteral("customSecondaryColor"))) {
                     ov.hasCustomSecondary = true;
                     ov.customSecondary = RgbColor::fromHex(dObj.value(QStringLiteral("customSecondaryColor")).toString(), {255, 255, 0});
+                }
+                if (dObj.contains(QStringLiteral("customColors")) && dObj.value(QStringLiteral("customColors")).isArray()) {
+                    QVector<RgbColor> loaded;
+                    for (const auto &v : dObj.value(QStringLiteral("customColors")).toArray()) {
+                        bool ok = false;
+                        const RgbColor c = RgbColor::fromHex(v.toString(), {}, &ok);
+                        if (ok && loaded.size() < kMaxColorStops)
+                            loaded.append(c);
+                    }
+                    if (!loaded.isEmpty()) {
+                        ov.hasCustomColors = true;
+                        ov.customColors = loaded;
+                    }
                 }
                 if (dObj.contains(QStringLiteral("deviceSpeed"))) {
                     ov.hasSpeed = true;
@@ -653,6 +820,26 @@ void Backend::loadConfig() {
                     lp.useThemeColors = po.value(QStringLiteral("useThemeColors")).toBool(true);
                     lp.primary = RgbColor::fromHex(po.value(QStringLiteral("primaryColor")).toString(), {255, 0, 255});
                     lp.secondary = RgbColor::fromHex(po.value(QStringLiteral("secondaryColor")).toString(), {255, 255, 0});
+                    lp.customColors = {lp.primary, lp.secondary};
+                    if (po.contains(QStringLiteral("themeColorKeys")) && po.value(QStringLiteral("themeColorKeys")).isArray()) {
+                        QStringList loaded;
+                        for (const auto &kv : po.value(QStringLiteral("themeColorKeys")).toArray())
+                            if (!kv.toString().trimmed().isEmpty())
+                                loaded.append(kv.toString().trimmed());
+                        if (!loaded.isEmpty())
+                            lp.themeColorKeys = loaded;
+                    }
+                    if (po.contains(QStringLiteral("customColors")) && po.value(QStringLiteral("customColors")).isArray()) {
+                        QVector<RgbColor> loaded;
+                        for (const auto &cv : po.value(QStringLiteral("customColors")).toArray()) {
+                            bool ok = false;
+                            const RgbColor c = RgbColor::fromHex(cv.toString(), {}, &ok);
+                            if (ok)
+                                loaded.append(c);
+                        }
+                        if (!loaded.isEmpty())
+                            lp.customColors = loaded;
+                    }
                     lp.brightness = qBound(0, po.value(QStringLiteral("brightness")).toInt(100), 100);
                     lp.speed = qBound(1, po.value(QStringLiteral("speed")).toInt(50), 100);
                     m_profiles.append(lp);
@@ -662,12 +849,13 @@ void Backend::loadConfig() {
     }
 
     if (!hasExplicitProfilesKey && m_profiles.isEmpty()) {
+        const QStringList twoTheme = {QStringLiteral("accent"), QStringLiteral("secondary")};
         m_profiles = {
-            {QStringLiteral("Theme Symphony"), EffectId::ThemeSymphony, true, m_themeRoles.accent, m_themeRoles.secondary, 100, 48},
-            {QStringLiteral("Omarchy Solid"), EffectId::ThemeSync, true, m_themeRoles.accent, m_themeRoles.secondary, 100, 50},
-            {QStringLiteral("Lights Off"), EffectId::Off, true, {0, 0, 0}, {0, 0, 0}, 100, 50},
-            {QStringLiteral("Aurora Borealis"), EffectId::Aurora, true, m_themeRoles.accent, m_themeRoles.tertiary, 100, 42},
-            {QStringLiteral("Synthwave"), EffectId::Runway, false, {255, 0, 255}, {255, 255, 0}, 100, 45},
+            {QStringLiteral("Theme Symphony"), EffectId::ThemeSymphony, true, m_themeRoles.accent, m_themeRoles.secondary, twoTheme, {m_themeRoles.accent, m_themeRoles.secondary}, 100, 48},
+            {QStringLiteral("Omarchy Solid"), EffectId::ThemeSync, true, m_themeRoles.accent, m_themeRoles.secondary, twoTheme, {m_themeRoles.accent, m_themeRoles.secondary}, 100, 50},
+            {QStringLiteral("Lights Off"), EffectId::Off, true, {0, 0, 0}, {0, 0, 0}, twoTheme, {{0, 0, 0}, {0, 0, 0}}, 100, 50},
+            {QStringLiteral("Aurora Borealis"), EffectId::Aurora, true, m_themeRoles.accent, m_themeRoles.secondary, twoTheme, {m_themeRoles.accent, m_themeRoles.secondary}, 100, 42},
+            {QStringLiteral("Synthwave"), EffectId::Runway, false, {255, 0, 255}, {255, 255, 0}, twoTheme, {{255, 0, 255}, {255, 255, 0}}, 100, 45},
         };
     }
 }
@@ -714,6 +902,14 @@ void Backend::saveConfig() const {
     root.insert(QStringLiteral("useThemeColors"), m_useThemeColors);
     root.insert(QStringLiteral("primaryColor"), m_primary.toHex());
     root.insert(QStringLiteral("secondaryColor"), m_secondary.toHex());
+    QJsonArray themeKeysArr;
+    for (const QString &k : m_themeColorKeys)
+        themeKeysArr.append(k);
+    root.insert(QStringLiteral("themeColorKeys"), themeKeysArr);
+    QJsonArray customColsArr;
+    for (const RgbColor &c : m_customColors)
+        customColsArr.append(c.toHex());
+    root.insert(QStringLiteral("customColors"), customColsArr);
     root.insert(QStringLiteral("brightness"), m_brightness);
     root.insert(QStringLiteral("speed"), m_speed);
 
@@ -731,10 +927,22 @@ void Backend::saveConfig() const {
             dObj.insert(QStringLiteral("colorSource"), colorSourceToString(ov.colorSource));
         if (ov.hasThemeRole)
             dObj.insert(QStringLiteral("themeRole"), themeRoleToString(ov.themeRole));
+        if (ov.hasThemeKeys) {
+            QJsonArray arr;
+            for (const QString &k : ov.themeColorKeys)
+                arr.append(k);
+            dObj.insert(QStringLiteral("themeColorKeys"), arr);
+        }
         if (ov.hasCustomColor)
             dObj.insert(QStringLiteral("customColor"), ov.customColor.toHex());
         if (ov.hasCustomSecondary)
             dObj.insert(QStringLiteral("customSecondaryColor"), ov.customSecondary.toHex());
+        if (ov.hasCustomColors) {
+            QJsonArray arr;
+            for (const RgbColor &c : ov.customColors)
+                arr.append(c.toHex());
+            dObj.insert(QStringLiteral("customColors"), arr);
+        }
         if (ov.hasSpeed)
             dObj.insert(QStringLiteral("deviceSpeed"), ov.speed);
         if (!ov.zoneSizes.isEmpty()) {
@@ -755,6 +963,12 @@ void Backend::saveConfig() const {
         po.insert(QStringLiteral("useThemeColors"), p.useThemeColors);
         po.insert(QStringLiteral("primaryColor"), p.primary.toHex());
         po.insert(QStringLiteral("secondaryColor"), p.secondary.toHex());
+        QJsonArray ptk;
+        for (const QString &k : p.themeColorKeys) ptk.append(k);
+        po.insert(QStringLiteral("themeColorKeys"), ptk);
+        QJsonArray pcc;
+        for (const RgbColor &c : p.customColors) pcc.append(c.toHex());
+        po.insert(QStringLiteral("customColors"), pcc);
         po.insert(QStringLiteral("brightness"), p.brightness);
         po.insert(QStringLiteral("speed"), p.speed);
         profArr.append(po);
@@ -785,10 +999,20 @@ void Backend::applySavedOverridesLocked(const QMap<QString, SavedDeviceOverride>
             info.colorSource = it->colorSource;
         if (it->hasThemeRole)
             info.themeRole = it->themeRole;
+        if (it->hasThemeKeys && !it->themeColorKeys.isEmpty())
+            info.themeColorKeys = it->themeColorKeys;
         if (it->hasCustomColor)
             info.customColor = it->customColor;
         if (it->hasCustomSecondary)
             info.customSecondaryColor = it->customSecondary;
+        if (it->hasCustomColors && !it->customColors.isEmpty()) {
+            info.customColors = it->customColors;
+            info.customColor = info.customColors[0];
+            if (info.customColors.size() >= 2)
+                info.customSecondaryColor = info.customColors[1];
+        } else if (it->hasCustomColor || it->hasCustomSecondary) {
+            info.customColors = {info.customColor, info.customSecondaryColor};
+        }
         if (it->hasSpeed)
             info.deviceSpeed = it->speed;
         for (int z = 0; z < info.zones.size(); ++z) {
@@ -803,6 +1027,8 @@ void Backend::applySavedOverridesLocked(const QMap<QString, SavedDeviceOverride>
 Backend::FrameReport Backend::applyFrameNowLocked(const EffectParams &params,
                                                   const ThemeRoles &themeRoles,
                                                   bool useThemeColors,
+                                                  const QStringList &globalThemeKeys,
+                                                  const QVector<RgbColor> &globalCustomColors,
                                                   const QMap<QString, SavedDeviceOverride> &overrides,
                                                   double globalPhase,
                                                   const QMap<QString, double> &devicePhases) {
@@ -831,12 +1057,9 @@ Backend::FrameReport Backend::applyFrameNowLocked(const EffectParams &params,
             devParams.brightness = params.brightness;
             devParams.speed = info.deviceSpeed;
             devParams.deviceSeed = seed;
-            applyRolePalette(devParams,
-                             info.colorSource,
-                             info.themeRole,
-                             themeRoles,
-                             info.customColor,
-                             info.customSecondaryColor);
+            const QVector<RgbColor> stops = resolveActiveColors(
+                info.colorSource, info.themeColorKeys, info.customColors, themeRoles);
+            applyColorStops(devParams, stops, themeRoles);
             frame = renderEffectPhase(ledCount, devPhase, devParams);
         } else if (params.effect == EffectId::ThemeSymphony) {
             const SymphonyAssignment sym = defaultSymphonyForCategory(info.category);
@@ -845,24 +1068,29 @@ Backend::FrameReport Backend::applyFrameNowLocked(const EffectParams &params,
             devParams.brightness = params.brightness;
             devParams.speed = sym.speed;
             devParams.deviceSeed = seed;
-            applyRolePalette(devParams,
-                             ColorSource::Theme,
-                             sym.role,
-                             themeRoles,
-                             params.primary,
-                             params.secondary);
+            // Default is 2 colors (Primary + Secondary); if the user added or removed global theme colors, honor them.
+            QStringList symKeys = sym.themeKeys;
+            if (globalThemeKeys.size() == 1) {
+                symKeys = symKeys.mid(0, 1);
+            } else if (globalThemeKeys.size() > 2) {
+                for (int i = 2; i < globalThemeKeys.size(); ++i)
+                    symKeys.append(globalThemeKeys[i]);
+            }
+            const QVector<RgbColor> stops = resolveActiveColors(ColorSource::Theme, symKeys, {}, themeRoles);
+            applyColorStops(devParams, stops, themeRoles);
             frame = renderEffectPhase(ledCount, devPhase, devParams);
         } else {
             EffectParams devParams = params;
             devParams.deviceSeed = seed;
             if (params.effect == EffectId::ThemeSync) {
-                applyRolePalette(devParams, ColorSource::Theme, ThemeRole::Accent, themeRoles, params.primary, params.secondary);
+                applyColorStops(devParams, {themeRoles.accent}, themeRoles);
             } else {
-                const ColorSource src = useThemeColors ? ColorSource::Theme : ColorSource::Custom;
-                const ThemeRole role = (params.effect == EffectId::Static || params.effect == EffectId::Breathing)
-                                           ? ThemeRole::Accent
-                                           : ThemeRole::Palette;
-                applyRolePalette(devParams, src, role, themeRoles, params.primary, params.secondary);
+                const QVector<RgbColor> stops = resolveActiveColors(
+                    useThemeColors ? ColorSource::Theme : ColorSource::Custom,
+                    globalThemeKeys,
+                    globalCustomColors,
+                    themeRoles);
+                applyColorStops(devParams, stops, themeRoles);
             }
             frame = renderEffectPhase(ledCount, globalPhase, devParams);
         }
@@ -904,6 +1132,8 @@ void Backend::scanHardwareSync(bool applyImmediately) {
     const EffectParams params = currentEffectParams();
     const ThemeRoles rolesCopy = m_themeRoles;
     const bool useThemeCopy = m_useThemeColors;
+    const QStringList themeKeysCopy = m_themeColorKeys;
+    const QVector<RgbColor> customColorsCopy = m_customColors;
     const auto overridesCopy = m_savedOverrides;
     const auto devPhasesCopy = m_devicePhases;
 
@@ -914,7 +1144,7 @@ void Backend::scanHardwareSync(bool applyImmediately) {
         m_devices = std::move(scanRes.devices);
         applySavedOverridesLocked(overridesCopy);
         if (applyImmediately) {
-            report = applyFrameNowLocked(params, rolesCopy, useThemeCopy, overridesCopy, m_animPhase, devPhasesCopy);
+            report = applyFrameNowLocked(params, rolesCopy, useThemeCopy, themeKeysCopy, customColorsCopy, overridesCopy, m_animPhase, devPhasesCopy);
         } else {
             for (const auto &dev : m_devices)
                 report.previewColors.insert(dev->info().id, dev->info().previewColor.toHex());
@@ -946,12 +1176,14 @@ bool Backend::flushHardwareSync() {
     const EffectParams params = currentEffectParams();
     const ThemeRoles rolesCopy = m_themeRoles;
     const bool useThemeCopy = m_useThemeColors;
+    const QStringList themeKeysCopy = m_themeColorKeys;
+    const QVector<RgbColor> customColorsCopy = m_customColors;
     const auto overridesCopy = m_savedOverrides;
     const auto devPhasesCopy = m_devicePhases;
     FrameReport report;
     {
         QMutexLocker lock(&m_hwMutex);
-        report = applyFrameNowLocked(params, rolesCopy, useThemeCopy, overridesCopy, m_animPhase, devPhasesCopy);
+        report = applyFrameNowLocked(params, rolesCopy, useThemeCopy, themeKeysCopy, customColorsCopy, overridesCopy, m_animPhase, devPhasesCopy);
         for (int i = 0; i < static_cast<int>(m_devices.size()) && i < m_deviceSnapshots.size(); ++i) {
             m_deviceSnapshots[i].previewColor = m_devices[static_cast<size_t>(i)]->info().previewColor;
             m_deviceSnapshots[i].writeOk = m_devices[static_cast<size_t>(i)]->info().writeOk;
@@ -982,12 +1214,14 @@ void Backend::scanHardware() {
     const EffectParams params = currentEffectParams();
     const ThemeRoles rolesCopy = m_themeRoles;
     const bool useThemeCopy = m_useThemeColors;
+    const QStringList themeKeysCopy = m_themeColorKeys;
+    const QVector<RgbColor> customColorsCopy = m_customColors;
     const auto overridesCopy = m_savedOverrides;
     const double phase = m_animPhase;
     const auto devPhasesCopy = m_devicePhases;
     auto locker = std::make_shared<QEventLoopLocker>();
 
-    QMetaObject::invokeMethod(m_worker, [this, params, rolesCopy, useThemeCopy, overridesCopy, phase, devPhasesCopy, locker] {
+    QMetaObject::invokeMethod(m_worker, [this, params, rolesCopy, useThemeCopy, themeKeysCopy, customColorsCopy, overridesCopy, phase, devPhasesCopy, locker] {
         QElapsedTimer timer;
         timer.start();
         auto scanRes = m_scanner->scan();
@@ -998,7 +1232,7 @@ void Backend::scanHardware() {
         {
             QMutexLocker lock(&m_hwMutex);
             m_devices = std::move(scanRes.devices);
-            report = applyFrameNowLocked(params, rolesCopy, useThemeCopy, overridesCopy, phase, devPhasesCopy);
+            report = applyFrameNowLocked(params, rolesCopy, useThemeCopy, themeKeysCopy, customColorsCopy, overridesCopy, phase, devPhasesCopy);
             snapshots.reserve(static_cast<int>(m_devices.size()));
             for (const auto &dev : m_devices)
                 snapshots.append(dev->info());
@@ -1042,16 +1276,18 @@ void Backend::scheduleHardwarePush() {
     const EffectParams params = currentEffectParams();
     const ThemeRoles rolesCopy = m_themeRoles;
     const bool useThemeCopy = m_useThemeColors;
+    const QStringList themeKeysCopy = m_themeColorKeys;
+    const QVector<RgbColor> customColorsCopy = m_customColors;
     const auto overridesCopy = m_savedOverrides;
     const double phase = m_animPhase;
     const auto devPhasesCopy = m_devicePhases;
     auto locker = std::make_shared<QEventLoopLocker>();
 
-    QMetaObject::invokeMethod(m_worker, [this, params, rolesCopy, useThemeCopy, overridesCopy, phase, devPhasesCopy, locker] {
+    QMetaObject::invokeMethod(m_worker, [this, params, rolesCopy, useThemeCopy, themeKeysCopy, customColorsCopy, overridesCopy, phase, devPhasesCopy, locker] {
         FrameReport report;
         {
             QMutexLocker lock(&m_hwMutex);
-            report = applyFrameNowLocked(params, rolesCopy, useThemeCopy, overridesCopy, phase, devPhasesCopy);
+            report = applyFrameNowLocked(params, rolesCopy, useThemeCopy, themeKeysCopy, customColorsCopy, overridesCopy, phase, devPhasesCopy);
         }
 
         QMetaObject::invokeMethod(this, [this, report = std::move(report), locker]() mutable {
@@ -1178,6 +1414,10 @@ void Backend::setPrimaryColor(const QString &hex) {
     if (!ok)
         return;
     m_primary = parsed;
+    if (m_customColors.isEmpty())
+        m_customColors = {m_primary, m_secondary};
+    else
+        m_customColors[0] = m_primary;
     m_useThemeColors = false;
     if (m_effect == EffectId::Off || m_effect == EffectId::ThemeSync || m_effect == EffectId::ThemeSymphony) {
         m_effect = EffectId::Static;
@@ -1196,11 +1436,89 @@ void Backend::setSecondaryColor(const QString &hex) {
     if (!ok)
         return;
     m_secondary = parsed;
+    if (m_customColors.size() < 2)
+        m_customColors = {m_primary, m_secondary};
+    else
+        m_customColors[1] = m_secondary;
     m_useThemeColors = false;
     emit lightingChanged();
     scheduleConfigSave();
     scheduleHardwarePush();
     writeStatusFileNow();
+}
+
+void Backend::addColor(const QString &hexOrKey) {
+    if (m_remoteMode) {
+        sendDaemonCommand({{QStringLiteral("cmd"), QStringLiteral("addColor")}, {QStringLiteral("value"), hexOrKey}});
+        return;
+    }
+    if (m_useThemeColors) {
+        if (m_themeColorKeys.size() >= kMaxColorStops)
+            return;
+        const QString key = hexOrKey.trimmed().isEmpty()
+                                ? nextUnusedThemeKey(m_themeColorKeys, m_themeRoles)
+                                : hexOrKey.trimmed();
+        m_themeColorKeys.append(key);
+    } else {
+        if (m_customColors.size() >= kMaxColorStops)
+            return;
+        bool ok = false;
+        const RgbColor c = hexOrKey.trimmed().isEmpty()
+                               ? nextUnusedCustomColor(m_customColors, m_themeRoles)
+                               : RgbColor::fromHex(hexOrKey, nextUnusedCustomColor(m_customColors, m_themeRoles), &ok);
+        if (!hexOrKey.trimmed().isEmpty() && !ok)
+            return;
+        m_customColors.append(c);
+        if (m_customColors.size() == 2)
+            m_secondary = m_customColors[1];
+    }
+    notifyStateUpdated();
+}
+
+void Backend::removeColor(int index) {
+    if (m_remoteMode) {
+        sendDaemonCommand({{QStringLiteral("cmd"), QStringLiteral("removeColor")}, {QStringLiteral("index"), index}});
+        return;
+    }
+    if (m_useThemeColors) {
+        if (m_themeColorKeys.size() <= 1 || index < 0 || index >= m_themeColorKeys.size())
+            return;
+        m_themeColorKeys.removeAt(index);
+    } else {
+        if (m_customColors.size() <= 1 || index < 0 || index >= m_customColors.size())
+            return;
+        m_customColors.removeAt(index);
+        m_primary = m_customColors[0];
+        m_secondary = (m_customColors.size() >= 2) ? m_customColors[1] : m_customColors[0];
+    }
+    notifyStateUpdated();
+}
+
+void Backend::setColorAt(int index, const QString &hexOrKey) {
+    if (m_remoteMode) {
+        sendDaemonCommand({{QStringLiteral("cmd"), QStringLiteral("setColorAt")},
+                           {QStringLiteral("index"), index},
+                           {QStringLiteral("value"), hexOrKey}});
+        return;
+    }
+    if (m_useThemeColors) {
+        if (index < 0 || index >= m_themeColorKeys.size() || hexOrKey.trimmed().isEmpty())
+            return;
+        m_themeColorKeys[index] = hexOrKey.trimmed();
+    } else {
+        if (index < 0 || index >= m_customColors.size())
+            return;
+        bool ok = false;
+        const RgbColor parsed = RgbColor::fromHex(hexOrKey, m_customColors[index], &ok);
+        if (!ok)
+            return;
+        m_customColors[index] = parsed;
+        if (index == 0)
+            m_primary = parsed;
+        else if (index == 1)
+            m_secondary = parsed;
+    }
+    notifyStateUpdated();
 }
 
 void Backend::setBrightness(int percent) {
@@ -1254,11 +1572,14 @@ void Backend::setDeviceSync(const QString &deviceId, bool sync) {
                 ov.colorSource = ColorSource::Theme;
                 ov.hasThemeRole = true;
                 ov.themeRole = sym.role;
+                ov.hasThemeKeys = true;
+                ov.themeColorKeys = sym.themeKeys;
                 ov.hasSpeed = true;
                 ov.speed = sym.speed;
                 d.deviceEffect = sym.effect;
                 d.colorSource = ColorSource::Theme;
                 d.themeRole = sym.role;
+                d.themeColorKeys = sym.themeKeys;
                 d.deviceSpeed = sym.speed;
             }
             d.syncWithGlobal = sync;
@@ -1362,6 +1683,17 @@ void Backend::setDeviceThemeRole(const QString &deviceId, const QString &role) {
     const ThemeRole r = themeRoleFromString(role, &ok);
     if (!ok)
         return;
+    QStringList keys;
+    switch (r) {
+    case ThemeRole::Accent:    keys = {QStringLiteral("accent"), QStringLiteral("secondary")}; break;
+    case ThemeRole::Secondary: keys = {QStringLiteral("secondary"), QStringLiteral("accent")}; break;
+    case ThemeRole::Tertiary:  keys = {QStringLiteral("tertiary"), QStringLiteral("accent")}; break;
+    case ThemeRole::Palette:
+        keys = m_themeRoles.orderedKeys.isEmpty()
+                   ? QStringList{QStringLiteral("accent"), QStringLiteral("secondary"), QStringLiteral("tertiary")}
+                   : m_themeRoles.orderedKeys;
+        break;
+    }
     auto &ov = m_savedOverrides[deviceId];
     ov.hasSync = true;
     ov.syncWithGlobal = false;
@@ -1369,11 +1701,14 @@ void Backend::setDeviceThemeRole(const QString &deviceId, const QString &role) {
     ov.colorSource = ColorSource::Theme;
     ov.hasThemeRole = true;
     ov.themeRole = r;
+    ov.hasThemeKeys = true;
+    ov.themeColorKeys = keys;
     for (auto &d : m_deviceSnapshots) {
         if (d.id == deviceId) {
             d.syncWithGlobal = false;
             d.colorSource = ColorSource::Theme;
             d.themeRole = r;
+            d.themeColorKeys = keys;
         }
     }
     emit devicesChanged();
@@ -1403,6 +1738,12 @@ void Backend::setDeviceCustomColor(const QString &deviceId, const QString &hex) 
             d.syncWithGlobal = false;
             d.colorSource = ColorSource::Custom;
             d.customColor = parsed;
+            if (d.customColors.isEmpty())
+                d.customColors = {parsed, d.customSecondaryColor};
+            else
+                d.customColors[0] = parsed;
+            ov.hasCustomColors = true;
+            ov.customColors = d.customColors;
         }
     }
     emit devicesChanged();
@@ -1433,7 +1774,178 @@ void Backend::setDeviceCustomSecondaryColor(const QString &deviceId, const QStri
             d.syncWithGlobal = false;
             d.colorSource = ColorSource::Custom;
             d.customSecondaryColor = parsed;
+            if (d.customColors.size() < 2)
+                d.customColors = {d.customColor, parsed};
+            else
+                d.customColors[1] = parsed;
+            ov.hasCustomColors = true;
+            ov.customColors = d.customColors;
         }
+    }
+    emit devicesChanged();
+    scheduleConfigSave();
+    scheduleHardwarePush();
+    writeStatusFileNow();
+}
+
+void Backend::addDeviceColor(const QString &deviceId, const QString &hexOrKey) {
+    if (m_remoteMode) {
+        sendDaemonCommand({{QStringLiteral("cmd"), QStringLiteral("addDeviceColor")},
+                           {QStringLiteral("id"), deviceId},
+                           {QStringLiteral("value"), hexOrKey}});
+        return;
+    }
+    for (auto &d : m_deviceSnapshots) {
+        if (d.id != deviceId)
+            continue;
+        auto &ov = m_savedOverrides[deviceId];
+        if (d.syncWithGlobal) {
+            const auto sym = defaultSymphonyForCategory(d.category);
+            d.syncWithGlobal = false;
+            d.deviceEffect = sym.effect;
+            d.colorSource = ColorSource::Theme;
+            d.themeColorKeys = sym.themeKeys;
+            ov.hasSync = true;
+            ov.syncWithGlobal = false;
+            ov.hasEffect = true;
+            ov.effect = sym.effect;
+            ov.hasColorSource = true;
+            ov.colorSource = ColorSource::Theme;
+        }
+        if (d.colorSource == ColorSource::Theme) {
+            if (d.themeColorKeys.size() >= kMaxColorStops)
+                return;
+            const QString key = hexOrKey.trimmed().isEmpty()
+                                    ? nextUnusedThemeKey(d.themeColorKeys, m_themeRoles)
+                                    : hexOrKey.trimmed();
+            d.themeColorKeys.append(key);
+            ov.hasThemeKeys = true;
+            ov.themeColorKeys = d.themeColorKeys;
+        } else {
+            if (d.customColors.size() >= kMaxColorStops)
+                return;
+            bool ok = false;
+            const RgbColor c = hexOrKey.trimmed().isEmpty()
+                                   ? nextUnusedCustomColor(d.customColors, m_themeRoles)
+                                   : RgbColor::fromHex(hexOrKey, nextUnusedCustomColor(d.customColors, m_themeRoles), &ok);
+            if (!hexOrKey.trimmed().isEmpty() && !ok)
+                return;
+            d.customColors.append(c);
+            ov.hasCustomColors = true;
+            ov.customColors = d.customColors;
+        }
+        break;
+    }
+    emit devicesChanged();
+    updateAnimationTimer();
+    scheduleConfigSave();
+    scheduleHardwarePush();
+    writeStatusFileNow();
+}
+
+void Backend::removeDeviceColor(const QString &deviceId, int index) {
+    if (m_remoteMode) {
+        sendDaemonCommand({{QStringLiteral("cmd"), QStringLiteral("removeDeviceColor")},
+                           {QStringLiteral("id"), deviceId},
+                           {QStringLiteral("index"), index}});
+        return;
+    }
+    for (auto &d : m_deviceSnapshots) {
+        if (d.id != deviceId)
+            continue;
+        auto &ov = m_savedOverrides[deviceId];
+        if (d.syncWithGlobal) {
+            const auto sym = defaultSymphonyForCategory(d.category);
+            d.syncWithGlobal = false;
+            d.deviceEffect = sym.effect;
+            d.colorSource = ColorSource::Theme;
+            d.themeColorKeys = sym.themeKeys;
+            ov.hasSync = true;
+            ov.syncWithGlobal = false;
+            ov.hasEffect = true;
+            ov.effect = sym.effect;
+            ov.hasColorSource = true;
+            ov.colorSource = ColorSource::Theme;
+        }
+        if (d.colorSource == ColorSource::Theme) {
+            if (d.themeColorKeys.size() <= 1 || index < 0 || index >= d.themeColorKeys.size())
+                return;
+            d.themeColorKeys.removeAt(index);
+            ov.hasThemeKeys = true;
+            ov.themeColorKeys = d.themeColorKeys;
+        } else {
+            if (d.customColors.size() <= 1 || index < 0 || index >= d.customColors.size())
+                return;
+            d.customColors.removeAt(index);
+            d.customColor = d.customColors[0];
+            d.customSecondaryColor = (d.customColors.size() >= 2) ? d.customColors[1] : d.customColors[0];
+            ov.hasCustomColors = true;
+            ov.customColors = d.customColors;
+            ov.hasCustomColor = true;
+            ov.customColor = d.customColor;
+            ov.hasCustomSecondary = true;
+            ov.customSecondary = d.customSecondaryColor;
+        }
+        break;
+    }
+    emit devicesChanged();
+    scheduleConfigSave();
+    scheduleHardwarePush();
+    writeStatusFileNow();
+}
+
+void Backend::setDeviceColorAt(const QString &deviceId, int index, const QString &hexOrKey) {
+    if (m_remoteMode) {
+        sendDaemonCommand({{QStringLiteral("cmd"), QStringLiteral("setDeviceColorAt")},
+                           {QStringLiteral("id"), deviceId},
+                           {QStringLiteral("index"), index},
+                           {QStringLiteral("value"), hexOrKey}});
+        return;
+    }
+    for (auto &d : m_deviceSnapshots) {
+        if (d.id != deviceId)
+            continue;
+        auto &ov = m_savedOverrides[deviceId];
+        if (d.syncWithGlobal) {
+            const auto sym = defaultSymphonyForCategory(d.category);
+            d.syncWithGlobal = false;
+            d.deviceEffect = sym.effect;
+            d.colorSource = ColorSource::Theme;
+            d.themeColorKeys = sym.themeKeys;
+            ov.hasSync = true;
+            ov.syncWithGlobal = false;
+            ov.hasEffect = true;
+            ov.effect = sym.effect;
+            ov.hasColorSource = true;
+            ov.colorSource = ColorSource::Theme;
+        }
+        if (d.colorSource == ColorSource::Theme) {
+            if (index < 0 || index >= d.themeColorKeys.size() || hexOrKey.trimmed().isEmpty())
+                return;
+            d.themeColorKeys[index] = hexOrKey.trimmed();
+            ov.hasThemeKeys = true;
+            ov.themeColorKeys = d.themeColorKeys;
+        } else {
+            if (index < 0 || index >= d.customColors.size())
+                return;
+            bool ok = false;
+            const RgbColor parsed = RgbColor::fromHex(hexOrKey, d.customColors[index], &ok);
+            if (!ok)
+                return;
+            d.customColors[index] = parsed;
+            if (index == 0) {
+                d.customColor = parsed;
+                ov.hasCustomColor = true;
+                ov.customColor = parsed;
+            } else if (index == 1) {
+                d.customSecondaryColor = parsed;
+                ov.hasCustomSecondary = true;
+                ov.customSecondary = parsed;
+            }
+            ov.hasCustomColors = true;
+            ov.customColors = d.customColors;
+        }
+        break;
     }
     emit devicesChanged();
     scheduleConfigSave();
@@ -1485,8 +1997,10 @@ void Backend::applyDeviceSettingsToCategory(const QString &deviceId) {
     const EffectId eff = source->deviceEffect;
     const ColorSource colSrc = source->colorSource;
     const ThemeRole role = source->themeRole;
+    const QStringList tKeys = source->themeColorKeys;
     const RgbColor c1 = source->customColor;
     const RgbColor c2 = source->customSecondaryColor;
+    const QVector<RgbColor> cList = source->customColors;
     const int spd = source->deviceSpeed;
 
     for (auto &d : m_deviceSnapshots) {
@@ -1496,8 +2010,10 @@ void Backend::applyDeviceSettingsToCategory(const QString &deviceId) {
         d.deviceEffect = eff;
         d.colorSource = colSrc;
         d.themeRole = role;
+        d.themeColorKeys = tKeys;
         d.customColor = c1;
         d.customSecondaryColor = c2;
+        d.customColors = cList;
         d.deviceSpeed = spd;
 
         auto &ov = m_savedOverrides[d.id];
@@ -1509,10 +2025,14 @@ void Backend::applyDeviceSettingsToCategory(const QString &deviceId) {
         ov.colorSource = colSrc;
         ov.hasThemeRole = true;
         ov.themeRole = role;
+        ov.hasThemeKeys = true;
+        ov.themeColorKeys = tKeys;
         ov.hasCustomColor = true;
         ov.customColor = c1;
         ov.hasCustomSecondary = true;
         ov.customSecondary = c2;
+        ov.hasCustomColors = true;
+        ov.customColors = cList;
         ov.hasSpeed = true;
         ov.speed = spd;
     }
@@ -1587,6 +2107,8 @@ bool Backend::saveProfile(const QString &name) {
     lp.useThemeColors = m_useThemeColors;
     lp.primary = m_primary;
     lp.secondary = m_secondary;
+    lp.themeColorKeys = m_themeColorKeys;
+    lp.customColors = m_customColors;
     lp.brightness = m_brightness;
     lp.speed = m_speed;
 
@@ -1620,6 +2142,12 @@ bool Backend::applyProfile(const QString &name) {
             m_useThemeColors = p.useThemeColors;
             m_primary = p.primary;
             m_secondary = p.secondary;
+            m_themeColorKeys = p.themeColorKeys.isEmpty()
+                                   ? QStringList{QStringLiteral("accent"), QStringLiteral("secondary")}
+                                   : p.themeColorKeys;
+            m_customColors = p.customColors.isEmpty()
+                                 ? QVector<RgbColor>{p.primary, p.secondary}
+                                 : p.customColors;
             m_brightness = p.brightness;
             m_speed = p.speed;
             notifyStateUpdated();

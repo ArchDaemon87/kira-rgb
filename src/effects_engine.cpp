@@ -24,7 +24,6 @@ bool isDistinctEnough(const RgbColor &candidate, const QVector<RgbColor> &existi
 bool isVivid(const QColor &c) {
     if (!c.isValid())
         return false;
-    // Skip near-black or near-white neutral grays when building the vivid RGB accent palette.
     return c.saturation() >= 45 && c.value() >= 70;
 }
 
@@ -77,6 +76,8 @@ ThemeRoles deriveThemeRoles(const QHash<QString, QColor> &colors) {
 
     QVector<RgbColor> picked;
     picked.append(roles.accent);
+    roles.namedColors.insert(QStringLiteral("accent"), roles.accent);
+    roles.orderedKeys.append(QStringLiteral("accent"));
 
     bool foundSecondary = false;
     for (const QString &key : secondaryOrder) {
@@ -96,6 +97,8 @@ ThemeRoles deriveThemeRoles(const QHash<QString, QColor> &colors) {
         if (isDistinctEnough(roles.secondary, picked, 20.0))
             picked.append(roles.secondary);
     }
+    roles.namedColors.insert(QStringLiteral("secondary"), roles.secondary);
+    roles.orderedKeys.append(QStringLiteral("secondary"));
 
     bool foundTertiary = false;
     for (const QString &key : tertiaryOrder) {
@@ -115,44 +118,103 @@ ThemeRoles deriveThemeRoles(const QHash<QString, QColor> &colors) {
         if (isDistinctEnough(roles.tertiary, picked, 20.0))
             picked.append(roles.tertiary);
     }
+    roles.namedColors.insert(QStringLiteral("tertiary"), roles.tertiary);
+    roles.orderedKeys.append(QStringLiteral("tertiary"));
 
-    // Collect the rest of the theme's vivid palette without near-duplicates.
+    // Register all named theme colors and append any remaining distinct vivid colors to orderedKeys.
     for (const QString &key : secondaryOrder) {
         const QColor c = colors.value(key);
-        if (!isVivid(c))
+        if (!c.isValid())
             continue;
         const RgbColor rgb = RgbColor::fromQColor(c);
-        if (isDistinctEnough(rgb, picked, 45.0))
+        roles.namedColors.insert(key, rgb);
+        if (isVivid(c) && isDistinctEnough(rgb, picked, 45.0)) {
             picked.append(rgb);
+            roles.orderedKeys.append(key);
+        }
     }
 
     roles.palette = picked;
     return roles;
 }
 
+RgbColor resolveThemeKey(const ThemeRoles &roles, const QString &key) {
+    const QString k = key.trimmed().toLower();
+    if (k == QStringLiteral("primary") || k == QStringLiteral("accent"))
+        return roles.accent;
+    if (k == QStringLiteral("secondary"))
+        return roles.secondary;
+    if (k == QStringLiteral("tertiary"))
+        return roles.tertiary;
+    if (roles.namedColors.contains(k))
+        return roles.namedColors.value(k);
+    // Allow literal hex values if stored in a mixed stop list.
+    bool ok = false;
+    const RgbColor hex = RgbColor::fromHex(k, roles.accent, &ok);
+    return ok ? hex : roles.accent;
+}
+
+QVector<RgbColor> resolveActiveColors(ColorSource source,
+                                      const QStringList &themeKeys,
+                                      const QVector<RgbColor> &customColors,
+                                      const ThemeRoles &themeRoles) {
+    QVector<RgbColor> out;
+    if (source == ColorSource::Custom) {
+        out = customColors;
+        if (out.isEmpty())
+            out = {RgbColor{255, 0, 255}, RgbColor{255, 255, 0}};
+        return out;
+    }
+    const QStringList keys = themeKeys.isEmpty()
+                                 ? QStringList{QStringLiteral("accent"), QStringLiteral("secondary")}
+                                 : themeKeys;
+    out.reserve(keys.size());
+    for (const QString &k : keys)
+        out.append(resolveThemeKey(themeRoles, k));
+    return out;
+}
+
 SymphonyAssignment defaultSymphonyForCategory(DeviceCategory category) {
+    // Every category defaults to 2 colors (Primary + Secondary); users can add or remove additional colors.
     switch (category) {
     case DeviceCategory::Motherboard:
-        // Motherboard & case strip: primary theme accent anchored with ethereal Aurora shimmer.
-        return {EffectId::Aurora, ThemeRole::Accent, 38};
+        return {EffectId::Aurora, ThemeRole::Accent,
+                {QStringLiteral("accent"), QStringLiteral("secondary")}, 38};
     case DeviceCategory::Gpu:
-        // GPU shroud: secondary theme color flowing smoothly into primary accent.
-        return {EffectId::GradientWave, ThemeRole::Secondary, 45};
+        return {EffectId::GradientWave, ThemeRole::Secondary,
+                {QStringLiteral("secondary"), QStringLiteral("accent")}, 45};
     case DeviceCategory::FanHub:
-        // Lian Li fans: secondary theme color breathing smoothly.
-        return {EffectId::Breathing, ThemeRole::Secondary, 40};
+        return {EffectId::Breathing, ThemeRole::Secondary,
+                {QStringLiteral("secondary"), QStringLiteral("accent")}, 40};
     case DeviceCategory::Memory:
-        // RAM modules: cascading multi-color Rain using the full live theme palette.
-        return {EffectId::Rain, ThemeRole::Palette, 52};
+        return {EffectId::Rain, ThemeRole::Accent,
+                {QStringLiteral("accent"), QStringLiteral("secondary")}, 52};
     case DeviceCategory::Cooler:
-        // AIO pump & radiator fans: shooting Comet in tertiary + accent theme colors.
-        return {EffectId::Comet, ThemeRole::Tertiary, 48};
+        return {EffectId::Comet, ThemeRole::Accent,
+                {QStringLiteral("accent"), QStringLiteral("secondary")}, 48};
     case DeviceCategory::LedStrip:
     case DeviceCategory::Peripheral:
     case DeviceCategory::SystemLed:
-        return {EffectId::GradientWave, ThemeRole::Palette, 45};
+        return {EffectId::GradientWave, ThemeRole::Accent,
+                {QStringLiteral("accent"), QStringLiteral("secondary")}, 45};
     }
-    return {EffectId::GradientWave, ThemeRole::Palette, 45};
+    return {EffectId::GradientWave, ThemeRole::Accent,
+            {QStringLiteral("accent"), QStringLiteral("secondary")}, 45};
+}
+
+void applyColorStops(EffectParams &params, const QVector<RgbColor> &stops, const ThemeRoles &themeRoles) {
+    params.themeAccent = themeRoles.accent;
+    params.themeSecondary = themeRoles.secondary;
+    params.themeTertiary = themeRoles.tertiary;
+    if (stops.isEmpty()) {
+        params.primary = themeRoles.accent;
+        params.secondary = themeRoles.secondary;
+        params.palette = {themeRoles.accent, themeRoles.secondary};
+        return;
+    }
+    params.primary = stops.first();
+    params.secondary = (stops.size() >= 2) ? stops[1] : stops.first();
+    params.palette = stops;
 }
 
 void applyRolePalette(EffectParams &params,
@@ -161,39 +223,27 @@ void applyRolePalette(EffectParams &params,
                       const ThemeRoles &themeRoles,
                       const RgbColor &customPrimary,
                       const RgbColor &customSecondary) {
-    params.themeAccent = themeRoles.accent;
-    params.themeSecondary = themeRoles.secondary;
-    params.themeTertiary = themeRoles.tertiary;
-
     if (source == ColorSource::Custom) {
-        params.primary = customPrimary;
-        params.secondary = customSecondary;
-        params.palette = {customPrimary, customSecondary};
+        applyColorStops(params, {customPrimary, customSecondary}, themeRoles);
         return;
     }
 
     switch (role) {
     case ThemeRole::Accent:
-        params.primary = themeRoles.accent;
-        params.secondary = themeRoles.secondary;
-        params.palette = {themeRoles.accent, themeRoles.secondary, themeRoles.tertiary};
+        applyColorStops(params, {themeRoles.accent, themeRoles.secondary}, themeRoles);
         break;
     case ThemeRole::Secondary:
-        params.primary = themeRoles.secondary;
-        params.secondary = themeRoles.accent;
-        params.palette = {themeRoles.secondary, themeRoles.accent, themeRoles.tertiary};
+        applyColorStops(params, {themeRoles.secondary, themeRoles.accent}, themeRoles);
         break;
     case ThemeRole::Tertiary:
-        params.primary = themeRoles.tertiary;
-        params.secondary = themeRoles.accent;
-        params.palette = {themeRoles.tertiary, themeRoles.accent, themeRoles.secondary};
+        applyColorStops(params, {themeRoles.tertiary, themeRoles.accent}, themeRoles);
         break;
     case ThemeRole::Palette:
-        params.primary = themeRoles.accent;
-        params.secondary = themeRoles.secondary;
-        params.palette = themeRoles.palette.isEmpty()
-                             ? QVector<RgbColor>{themeRoles.accent, themeRoles.secondary, themeRoles.tertiary}
-                             : themeRoles.palette;
+        applyColorStops(params,
+                        themeRoles.palette.isEmpty()
+                            ? QVector<RgbColor>{themeRoles.accent, themeRoles.secondary}
+                            : themeRoles.palette,
+                        themeRoles);
         break;
     }
 }
@@ -276,7 +326,6 @@ QVector<RgbColor> renderEffectPhase(int ledCount, double phaseCycles, const Effe
         break;
 
     case EffectId::ThemeSymphony:
-        // Fallback when ThemeSymphony is called directly without per-device assignment: multi-stop GradientWave.
         for (int i = 0; i < ledCount; ++i) {
             const double pos = double(i) / denom - phaseCycles * 0.25 + seedOffset;
             out[i] = samplePalette(pal, pos).scaled(bright);
@@ -288,12 +337,12 @@ QVector<RgbColor> renderEffectPhase(int ledCount, double phaseCycles, const Effe
         break;
 
     case EffectId::Breathing: {
-        // Start at peak brightness (phase 0) so single-frame previews are vivid, pulsing smoothly 0.08..1.0.
-        const double wave = 0.5 + 0.5 * std::cos(phaseCycles * 2.0 * M_PI * 0.5);
-        const RgbColor baseColor = (pal.size() > 2 && params.primary == params.themeAccent)
-                                       ? params.primary
-                                       : params.primary;
-        const RgbColor c = blendRgb({0, 0, 0}, baseColor, wave).scaled(bright);
+        // Start at peak brightness on pal[0] at phase 0; switch smoothly to the next palette color at each dark trough.
+        const double halfCycles = phaseCycles * 0.5;
+        const double wave = 0.5 + 0.5 * std::cos(halfCycles * 2.0 * M_PI);
+        const int breathIndex = static_cast<int>(std::floor(halfCycles + 0.5));
+        const int colorIdx = ((breathIndex % pal.size()) + pal.size()) % pal.size();
+        const RgbColor c = blendRgb({0, 0, 0}, pal[colorIdx], wave).scaled(bright);
         out.fill(c);
         break;
     }
@@ -307,11 +356,14 @@ QVector<RgbColor> renderEffectPhase(int ledCount, double phaseCycles, const Effe
     }
 
     case EffectId::Comet: {
-        // Bright comet head sweeping across the LEDs with a smooth exponential tail and subtle ambient base.
-        const double head = wrap01(phaseCycles * 0.55 + seedOffset) * denom;
+        const double travel = phaseCycles * 0.55 + seedOffset;
+        const double head = wrap01(travel) * denom;
         const double tailLen = std::max(3.5, denom * 0.42);
-        const RgbColor headColor = params.primary;
-        const RgbColor tailColor = params.secondary;
+        const int pass = static_cast<int>(std::floor(travel));
+        const int hIdx = ((pass % pal.size()) + pal.size()) % pal.size();
+        const int tIdx = (hIdx + 1) % pal.size();
+        const RgbColor headColor = pal[hIdx];
+        const RgbColor tailColor = pal[tIdx];
         const RgbColor ambient = blendRgb({0, 0, 0}, tailColor, 0.10);
 
         for (int i = 0; i < ledCount; ++i) {
@@ -327,8 +379,6 @@ QVector<RgbColor> renderEffectPhase(int ledCount, double phaseCycles, const Effe
     }
 
     case EffectId::Rain: {
-        // Multiple glowing droplets falling along the LED strip with staggered per-device phase.
-        // Ideal for 4x vertical RAM sticks and tall case strips.
         const int dropCount = std::clamp(ledCount / 6 + 2, 2, 6);
         const RgbColor backdrop = blendRgb({0, 0, 0}, pal.first(), 0.06);
         for (int i = 0; i < ledCount; ++i) {
@@ -345,8 +395,8 @@ QVector<RgbColor> renderEffectPhase(int ledCount, double phaseCycles, const Effe
                     if (intensity > best) {
                         best = intensity;
                         const int cycleIdx = static_cast<int>(std::floor(phaseCycles * 0.65 * speedMul + offset));
-                        const double colPos = hashUnit(dropId, static_cast<uint32_t>(cycleIdx) + 71u);
-                        bestColor = samplePalette(pal, colPos);
+                        const int colorIdx = static_cast<int>(hashU32(dropId ^ static_cast<uint32_t>(cycleIdx) * 71u) % static_cast<uint32_t>(pal.size()));
+                        bestColor = pal[colorIdx];
                     }
                 }
             }
@@ -356,24 +406,21 @@ QVector<RgbColor> renderEffectPhase(int ledCount, double phaseCycles, const Effe
     }
 
     case EffectId::StarryNight: {
-        // Twinkling stars gently illuminating and fading across the palette.
         const RgbColor nightBase = blendRgb({0, 0, 0}, pal.first(), 0.08);
         for (int i = 0; i < ledCount; ++i) {
             const uint32_t starId = static_cast<uint32_t>(i) * 31u + params.deviceSeed * 97u;
             const double rate = 0.35 + hashUnit(starId, 3u) * 0.65;
             const double offset = hashUnit(starId, 7u);
             const double local = wrap01(phaseCycles * rate + offset);
-            // Sharp twinkle pulse that stays mostly dark between glints.
             const double pulse = std::pow(std::max(0.0, std::sin(local * M_PI)), 6.0);
             const int twinkleEpoch = static_cast<int>(std::floor(phaseCycles * rate + offset));
-            const RgbColor starColor = samplePalette(pal, hashUnit(starId, static_cast<uint32_t>(twinkleEpoch) + 19u));
-            out[i] = blendRgb(nightBase, starColor, pulse).scaled(bright);
+            const int colorIdx = static_cast<int>(hashU32(starId ^ static_cast<uint32_t>(twinkleEpoch) * 19u) % static_cast<uint32_t>(pal.size()));
+            out[i] = blendRgb(nightBase, pal[colorIdx], pulse).scaled(bright);
         }
         break;
     }
 
     case EffectId::Aurora: {
-        // Layered slow undulating ribbons blending primary accent with theme palette.
         for (int i = 0; i < ledCount; ++i) {
             const double x = double(i) / denom;
             const double wave1 = 0.5 + 0.5 * std::sin((x * 2.0 - phaseCycles * 0.28 + seedOffset) * 2.0 * M_PI);
@@ -387,22 +434,24 @@ QVector<RgbColor> renderEffectPhase(int ledCount, double phaseCycles, const Effe
     }
 
     case EffectId::Visor: {
-        // Back-and-forth KITT / Cylon scanner beam with soft trail.
-        const double sweep = 0.5 - 0.5 * std::cos((phaseCycles * 0.70 + seedOffset * 0.3) * 2.0 * M_PI);
+        const double sweepPhase = phaseCycles * 0.70 + seedOffset * 0.3;
+        const double sweep = 0.5 - 0.5 * std::cos(sweepPhase * 2.0 * M_PI);
         const double head = sweep * std::max(1.0, denom - 1.0);
         const double width = std::max(1.8, denom * 0.16);
-        const RgbColor baseBg = blendRgb({0, 0, 0}, params.secondary, 0.06);
+        const int bounce = static_cast<int>(std::floor(sweepPhase * 2.0));
+        const int coreIdx = ((bounce % pal.size()) + pal.size()) % pal.size();
+        const int trailIdx = (coreIdx + 1) % pal.size();
+        const RgbColor baseBg = blendRgb({0, 0, 0}, pal[trailIdx], 0.06);
         for (int i = 0; i < ledCount; ++i) {
             const double dist = std::fabs(double(i) - head);
             const double intensity = std::exp(-(dist * dist) / (2.0 * width * width));
-            const RgbColor beamColor = blendRgb(params.secondary, params.primary, intensity);
+            const RgbColor beamColor = blendRgb(pal[trailIdx], pal[coreIdx], intensity);
             out[i] = blendRgb(baseBg, beamColor, intensity).scaled(bright);
         }
         break;
     }
 
     case EffectId::Marquee: {
-        // Chasing illuminated bands alternating across the palette.
         const int spacing = std::max(3, ledCount >= 20 ? 5 : 3);
         const double shift = phaseCycles * double(spacing) * 1.2 + seedOffset * double(spacing);
         for (int i = 0; i < ledCount; ++i) {
@@ -416,7 +465,6 @@ QVector<RgbColor> renderEffectPhase(int ledCount, double phaseCycles, const Effe
     }
 
     case EffectId::Plasma: {
-        // Organic dual-frequency plasma wave shifting smoothly through the palette.
         for (int i = 0; i < ledCount; ++i) {
             const double x = double(i) / denom;
             const double v1 = std::sin((x * 2.5 + phaseCycles * 0.35 + seedOffset) * 2.0 * M_PI);
@@ -445,10 +493,7 @@ QVector<RgbColor> renderEffectPhase(int ledCount, double phaseCycles, const Effe
     }
 
     case EffectId::ColorShift: {
-        const double t = 0.5 - 0.5 * std::cos(phaseCycles * 2.0 * M_PI * 0.35);
-        const RgbColor c = (pal.size() > 2)
-                               ? samplePalette(pal, phaseCycles * 0.18)
-                               : blendRgb(params.primary, params.secondary, t);
+        const RgbColor c = samplePalette(pal, phaseCycles * 0.22);
         out.fill(c.scaled(bright));
         break;
     }
@@ -457,8 +502,12 @@ QVector<RgbColor> renderEffectPhase(int ledCount, double phaseCycles, const Effe
         const double shift = phaseCycles * 0.60;
         for (int i = 0; i < ledCount; ++i) {
             const double pos = double(i) / denom - shift;
-            const double t = 0.5 + 0.5 * std::sin(pos * 2.0 * M_PI);
-            out[i] = blendRgb(params.primary, params.secondary, t).scaled(bright);
+            if (pal.size() <= 2) {
+                const double t = 0.5 + 0.5 * std::sin(pos * 2.0 * M_PI);
+                out[i] = blendRgb(pal.first(), pal.last(), t).scaled(bright);
+            } else {
+                out[i] = samplePalette(pal, pos).scaled(bright);
+            }
         }
         break;
     }

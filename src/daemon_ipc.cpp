@@ -213,6 +213,13 @@ QJsonObject DaemonServer::dispatchCommand(const QJsonObject &req) {
         m_backend->setPrimaryColor(req.value(QStringLiteral("hex")).toString());
     } else if (cmd == QStringLiteral("setSecondaryColor")) {
         m_backend->setSecondaryColor(req.value(QStringLiteral("hex")).toString());
+    } else if (cmd == QStringLiteral("addColor")) {
+        m_backend->addColor(req.value(QStringLiteral("value")).toString());
+    } else if (cmd == QStringLiteral("removeColor")) {
+        m_backend->removeColor(req.value(QStringLiteral("index")).toInt(-1));
+    } else if (cmd == QStringLiteral("setColorAt")) {
+        m_backend->setColorAt(req.value(QStringLiteral("index")).toInt(0),
+                              req.value(QStringLiteral("value")).toString());
     } else if (cmd == QStringLiteral("setBrightness")) {
         m_backend->setBrightness(req.value(QStringLiteral("value")).toInt(100));
     } else if (cmd == QStringLiteral("setSpeed")) {
@@ -241,6 +248,16 @@ QJsonObject DaemonServer::dispatchCommand(const QJsonObject &req) {
     } else if (cmd == QStringLiteral("setDeviceCustomSecondaryColor")) {
         m_backend->setDeviceCustomSecondaryColor(req.value(QStringLiteral("id")).toString(),
                                                  req.value(QStringLiteral("hex")).toString());
+    } else if (cmd == QStringLiteral("addDeviceColor")) {
+        m_backend->addDeviceColor(req.value(QStringLiteral("id")).toString(),
+                                  req.value(QStringLiteral("value")).toString());
+    } else if (cmd == QStringLiteral("removeDeviceColor")) {
+        m_backend->removeDeviceColor(req.value(QStringLiteral("id")).toString(),
+                                     req.value(QStringLiteral("index")).toInt(-1));
+    } else if (cmd == QStringLiteral("setDeviceColorAt")) {
+        m_backend->setDeviceColorAt(req.value(QStringLiteral("id")).toString(),
+                                    req.value(QStringLiteral("index")).toInt(0),
+                                    req.value(QStringLiteral("value")).toString());
     } else if (cmd == QStringLiteral("setDeviceSpeed")) {
         m_backend->setDeviceSpeed(req.value(QStringLiteral("id")).toString(),
                                   req.value(QStringLiteral("speed")).toInt(50));

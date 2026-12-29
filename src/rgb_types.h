@@ -261,8 +261,10 @@ struct RgbDeviceInfo {
     EffectId deviceEffect = EffectId::Static;
     ColorSource colorSource = ColorSource::Theme;
     ThemeRole themeRole = ThemeRole::Accent;
+    QStringList themeColorKeys = {QStringLiteral("accent"), QStringLiteral("secondary")};
     RgbColor customColor{255, 0, 255};
     RgbColor customSecondaryColor{255, 255, 0};
+    QVector<RgbColor> customColors = {{255, 0, 255}, {255, 255, 0}};
     int deviceSpeed = 50;
     RgbColor previewColor{0, 0, 0};
     bool writeOk = true;

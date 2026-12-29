@@ -34,8 +34,8 @@ ApplicationWindow {
                                        && (win.activeFocusItem instanceof TextInput
                                            || win.activeFocusItem instanceof TextEdit))
 
-    property bool editingSecondary: false
-    property bool editingDeviceSecondary: false
+    property int selectedColorIndex: 0
+    property int selectedDeviceColorIndex: 0
 
     readonly property var selectedDevice: (backend.selectedDeviceIndex > 0
                                            && backend.selectedDeviceIndex <= backend.devices.length)
@@ -103,9 +103,21 @@ ApplicationWindow {
         return effectCatalog[0]
     }
 
-    readonly property string activeSwatchHex: (win.activeEffectInfo.dualColor && win.editingSecondary && !backend.useThemeColors)
-                                              ? backend.secondaryColor
-                                              : (backend.useThemeColors ? backend.themeAccentColor : backend.primaryColor)
+    readonly property string activeSwatchHex: {
+        const list = backend.activeColors
+        if (!list || list.length === 0)
+            return backend.primaryColor
+        const idx = Math.max(0, Math.min(list.length - 1, win.selectedColorIndex))
+        return list[idx].hex
+    }
+
+    readonly property string activeDeviceSwatchHex: {
+        if (!win.selectedDevice || !win.selectedDevice.activeColors || win.selectedDevice.activeColors.length === 0)
+            return "#FF00FF"
+        const list = win.selectedDevice.activeColors
+        const idx = Math.max(0, Math.min(list.length - 1, win.selectedDeviceColorIndex))
+        return list[idx].hex
+    }
 
     readonly property string maxDiagnosticSeverity: {
         let level = "info"
@@ -117,9 +129,12 @@ ApplicationWindow {
         return level
     }
 
-    onActiveEffectInfoChanged: {
-        if (!activeEffectInfo.dualColor)
-            editingSecondary = false
+    function themeKeyLabel(key) {
+        if (key === "accent" || key === "primary") return qsTr("Primary")
+        if (key === "secondary") return qsTr("Secondary")
+        if (key === "tertiary") return qsTr("Tertiary")
+        if (key.length > 0 && key[0] === "#") return key
+        return key.length > 0 ? (key.charAt(0).toUpperCase() + key.slice(1)) : qsTr("Primary")
     }
 
     function effectTitleByKey(keyName) {
@@ -806,94 +821,127 @@ ApplicationWindow {
                                                     }
                                                 }
                                             }
-
-                                            RowLayout {
-                                                visible: win.activeEffectInfo.dualColor && !backend.useThemeColors
-                                                spacing: 4
-
-                                                Rectangle {
-                                                    Layout.preferredHeight: 24
-                                                    Layout.preferredWidth: primaryTargetLbl.implicitWidth + 14
-                                                    radius: Math.min(4, theme.radius)
-                                                    color: !win.editingSecondary ? theme.accent : theme.background
-                                                    border.color: !win.editingSecondary ? theme.accent : win.borderColor
-                                                    border.width: 1
-                                                    Label {
-                                                        id: primaryTargetLbl
-                                                        anchors.centerIn: parent
-                                                        text: qsTr("Primary")
-                                                        font.pixelSize: 11
-                                                        font.weight: Font.Medium
-                                                        color: !win.editingSecondary ? theme.accentForeground : theme.foreground
-                                                    }
-                                                    MouseArea {
-                                                        anchors.fill: parent
-                                                        onClicked: win.editingSecondary = false
-                                                    }
-                                                }
-
-                                                Rectangle {
-                                                    Layout.preferredHeight: 24
-                                                    Layout.preferredWidth: secondaryTargetLbl.implicitWidth + 14
-                                                    radius: Math.min(4, theme.radius)
-                                                    color: win.editingSecondary ? theme.accent : theme.background
-                                                    border.color: win.editingSecondary ? theme.accent : win.borderColor
-                                                    border.width: 1
-                                                    Label {
-                                                        id: secondaryTargetLbl
-                                                        anchors.centerIn: parent
-                                                        text: qsTr("Secondary")
-                                                        font.pixelSize: 11
-                                                        font.weight: Font.Medium
-                                                        color: win.editingSecondary ? theme.accentForeground : theme.foreground
-                                                    }
-                                                    MouseArea {
-                                                        anchors.fill: parent
-                                                        onClicked: win.editingSecondary = true
-                                                    }
-                                                }
-                                            }
                                         }
 
-                                        // Active Theme Role summary badges (Primary / Secondary / Tertiary from colors.toml)
-                                        RowLayout {
-                                            visible: backend.useThemeColors
-                                            Layout.fillWidth: true
-                                            spacing: 12
-
-                                            Repeater {
-                                                model: [
-                                                    { label: qsTr("Primary"), hex: backend.themeAccentColor },
-                                                    { label: qsTr("Secondary"), hex: backend.themeSecondaryColor },
-                                                    { label: qsTr("Tertiary"), hex: backend.themeTertiaryColor }
-                                                ]
-                                                delegate: RowLayout {
-                                                    required property var modelData
-                                                    spacing: 6
-                                                    Rectangle {
-                                                        Layout.preferredWidth: 14
-                                                        Layout.preferredHeight: 14
-                                                        radius: 7
-                                                        color: modelData.hex
-                                                        border.color: win.borderColor
-                                                        border.width: 1
-                                                    }
-                                                    Label {
-                                                        text: modelData.label
-                                                        font.pixelSize: 12
-                                                        color: win.mutedColor
-                                                    }
-                                                }
-                                            }
-                                            Item { Layout.fillWidth: true }
-                                        }
-
+                                        // Dynamic Active Color Stops (default 2: Primary & Secondary; user can add or remove)
                                         Flow {
                                             Layout.fillWidth: true
                                             spacing: 8
 
                                             Repeater {
-                                                model: backend.themePaletteSwatches
+                                                model: backend.activeColors
+                                                delegate: Rectangle {
+                                                    required property var modelData
+                                                    readonly property bool selected: Math.min(win.selectedColorIndex, backend.activeColors.length - 1) === modelData.index
+                                                    width: stopRow.implicitWidth + 14
+                                                    height: 32
+                                                    radius: Math.min(4, theme.radius)
+                                                    color: selected ? win.selectionColor : theme.background
+                                                    border.color: selected ? theme.accent : win.borderColor
+                                                    border.width: selected ? 2 : 1
+
+                                                    RowLayout {
+                                                        id: stopRow
+                                                        anchors.centerIn: parent
+                                                        spacing: 6
+
+                                                        Item {
+                                                            Layout.preferredWidth: stopInner.implicitWidth + 2
+                                                            Layout.preferredHeight: 26
+
+                                                            RowLayout {
+                                                                id: stopInner
+                                                                anchors.centerIn: parent
+                                                                spacing: 6
+
+                                                                Rectangle {
+                                                                    Layout.preferredWidth: 12
+                                                                    Layout.preferredHeight: 12
+                                                                    radius: 6
+                                                                    color: modelData.hex
+                                                                    border.color: win.borderColor
+                                                                    border.width: 1
+                                                                }
+
+                                                                Label {
+                                                                    text: backend.useThemeColors ? win.themeKeyLabel(modelData.key) : modelData.hex
+                                                                    font.pixelSize: 12
+                                                                    font.weight: selected ? Font.DemiBold : Font.Normal
+                                                                }
+                                                            }
+
+                                                            MouseArea {
+                                                                anchors.fill: parent
+                                                                onClicked: win.selectedColorIndex = modelData.index
+                                                            }
+                                                        }
+
+                                                        Rectangle {
+                                                            visible: backend.activeColors.length > 1
+                                                            objectName: "removeGlobalColor_" + modelData.index
+                                                            Layout.preferredWidth: 18
+                                                            Layout.preferredHeight: 18
+                                                            radius: Math.min(4, theme.radius)
+                                                            color: rmColArea.containsMouse ? Qt.alpha(theme.colors.red, 0.18) : "transparent"
+
+                                                            Label {
+                                                                anchors.centerIn: parent
+                                                                text: "×"
+                                                                font.pixelSize: 13
+                                                                color: rmColArea.containsMouse ? theme.colors.red : win.mutedColor
+                                                            }
+
+                                                            MouseArea {
+                                                                id: rmColArea
+                                                                anchors.fill: parent
+                                                                hoverEnabled: true
+                                                                onClicked: {
+                                                                    backend.removeColor(modelData.index)
+                                                                    if (win.selectedColorIndex >= backend.activeColors.length)
+                                                                        win.selectedColorIndex = Math.max(0, backend.activeColors.length - 1)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            Rectangle {
+                                                objectName: "addGlobalColorButton"
+                                                visible: backend.activeColors.length < 8
+                                                width: addColLbl.implicitWidth + 18
+                                                height: 32
+                                                radius: Math.min(4, theme.radius)
+                                                color: "transparent"
+                                                border.color: win.borderColor
+                                                border.width: 1
+
+                                                Label {
+                                                    id: addColLbl
+                                                    anchors.centerIn: parent
+                                                    text: qsTr("+ Add Color")
+                                                    font.pixelSize: 12
+                                                    font.weight: Font.Medium
+                                                    color: theme.accent
+                                                }
+
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    onClicked: {
+                                                        backend.addColor("")
+                                                        win.selectedColorIndex = Math.max(0, backend.activeColors.length - 1)
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // Swatches to pick color for the selected stop (live theme roles or custom palette)
+                                        Flow {
+                                            Layout.fillWidth: true
+                                            spacing: 8
+
+                                            Repeater {
+                                                model: backend.useThemeColors ? backend.availableThemeColors : backend.themePaletteSwatches
                                                 delegate: Rectangle {
                                                     required property var modelData
                                                     readonly property bool selected: win.activeSwatchHex === modelData.hex
@@ -907,10 +955,13 @@ ApplicationWindow {
                                                     MouseArea {
                                                         anchors.fill: parent
                                                         onClicked: {
-                                                            if (win.activeEffectInfo.dualColor && win.editingSecondary && !backend.useThemeColors)
-                                                                backend.setSecondaryColor(modelData.hex)
-                                                            else
+                                                            const idx = Math.max(0, Math.min(backend.activeColors.length - 1, win.selectedColorIndex))
+                                                            if (backend.useThemeColors)
+                                                                backend.setColorAt(idx, modelData.key)
+                                                            else if (idx === 0)
                                                                 backend.setPrimaryColor(modelData.hex)
+                                                            else
+                                                                backend.setColorAt(idx, modelData.hex)
                                                         }
                                                     }
                                                 }
@@ -919,61 +970,38 @@ ApplicationWindow {
 
                                         RowLayout {
                                             Layout.fillWidth: true
-                                            spacing: 16
+                                            spacing: 12
 
-                                            RowLayout {
-                                                spacing: 8
-                                                Rectangle {
-                                                    Layout.preferredWidth: 26
-                                                    Layout.preferredHeight: 26
-                                                    radius: Math.min(4, theme.radius)
-                                                    color: backend.useThemeColors ? backend.themeAccentColor : backend.primaryColor
-                                                    border.color: win.borderColor
-                                                    border.width: 1
-                                                }
-                                                TextField {
-                                                    id: primaryHexField
-                                                    objectName: "primaryHexField"
-                                                    Layout.preferredWidth: 140
-                                                    placeholderText: qsTr("Primary Hex")
-                                                    Material.roundedScale: theme.radius
-                                                    onEditingFinished: backend.setPrimaryColor(text)
-                                                    onAccepted: focus = false
-                                                }
-                                                Binding {
-                                                    target: primaryHexField
-                                                    property: "text"
-                                                    value: backend.useThemeColors ? backend.themeAccentColor : backend.primaryColor
-                                                    when: !primaryHexField.activeFocus
-                                                }
+                                            Rectangle {
+                                                Layout.preferredWidth: 26
+                                                Layout.preferredHeight: 26
+                                                radius: Math.min(4, theme.radius)
+                                                color: win.activeSwatchHex
+                                                border.color: win.borderColor
+                                                border.width: 1
                                             }
-
-                                            RowLayout {
-                                                visible: win.activeEffectInfo.dualColor
-                                                spacing: 8
-                                                Rectangle {
-                                                    Layout.preferredWidth: 26
-                                                    Layout.preferredHeight: 26
-                                                    radius: Math.min(4, theme.radius)
-                                                    color: backend.useThemeColors ? backend.themeSecondaryColor : backend.secondaryColor
-                                                    border.color: win.borderColor
-                                                    border.width: 1
+                                            TextField {
+                                                id: primaryHexField
+                                                objectName: "primaryHexField"
+                                                Layout.preferredWidth: 150
+                                                placeholderText: qsTr("Primary Hex")
+                                                Material.roundedScale: theme.radius
+                                                onEditingFinished: {
+                                                    const idx = Math.max(0, Math.min(backend.activeColors.length - 1, win.selectedColorIndex))
+                                                    if (idx === 0)
+                                                        backend.setPrimaryColor(text)
+                                                    else {
+                                                        backend.setUseThemeColors(false)
+                                                        backend.setColorAt(idx, text)
+                                                    }
                                                 }
-                                                TextField {
-                                                    id: secondaryHexField
-                                                    objectName: "secondaryHexField"
-                                                    Layout.preferredWidth: 140
-                                                    placeholderText: qsTr("Secondary Hex")
-                                                    Material.roundedScale: theme.radius
-                                                    onEditingFinished: backend.setSecondaryColor(text)
-                                                    onAccepted: focus = false
-                                                }
-                                                Binding {
-                                                    target: secondaryHexField
-                                                    property: "text"
-                                                    value: backend.useThemeColors ? backend.themeSecondaryColor : backend.secondaryColor
-                                                    when: !secondaryHexField.activeFocus
-                                                }
+                                                onAccepted: focus = false
+                                            }
+                                            Binding {
+                                                target: primaryHexField
+                                                property: "text"
+                                                value: win.activeSwatchHex
+                                                when: !primaryHexField.activeFocus
                                             }
 
                                             Item { Layout.fillWidth: true }
@@ -1431,190 +1459,197 @@ ApplicationWindow {
                                             }
                                         }
 
-                                        // Theme Roles picker (when Color Source = Current Theme)
+                                        // Dynamic per-component active color stops (default 2; user can add or remove)
                                         Flow {
-                                            visible: win.selectedDevice !== null && win.selectedDevice.colorSource === "theme"
+                                            visible: win.selectedDevice !== null
                                             Layout.fillWidth: true
                                             spacing: 8
 
                                             Repeater {
-                                                model: [
-                                                    { key: "accent",    label: qsTr("Primary"),      hex: backend.themeAccentColor },
-                                                    { key: "secondary", label: qsTr("Secondary"),    hex: backend.themeSecondaryColor },
-                                                    { key: "tertiary",  label: qsTr("Tertiary"),     hex: backend.themeTertiaryColor },
-                                                    { key: "palette",   label: qsTr("Full Palette"), hex: backend.themeAccentColor }
-                                                ]
+                                                model: win.selectedDevice ? win.selectedDevice.activeColors : []
                                                 delegate: Rectangle {
                                                     required property var modelData
-                                                    readonly property bool selected: win.selectedDevice !== null
-                                                                                     && win.selectedDevice.effectiveThemeRole === modelData.key
-                                                    width: roleRow.implicitWidth + 18
-                                                    height: 32
+                                                    readonly property int totalStops: win.selectedDevice ? win.selectedDevice.activeColors.length : 0
+                                                    readonly property bool selected: Math.min(win.selectedDeviceColorIndex, Math.max(0, totalStops - 1)) === modelData.index
+                                                    width: devStopRow.implicitWidth + 14
+                                                    height: 30
                                                     radius: Math.min(4, theme.radius)
                                                     color: selected ? win.selectionColor : theme.background
                                                     border.color: selected ? theme.accent : win.borderColor
                                                     border.width: selected ? 2 : 1
 
                                                     RowLayout {
-                                                        id: roleRow
+                                                        id: devStopRow
                                                         anchors.centerIn: parent
                                                         spacing: 6
+
+                                                        Item {
+                                                            Layout.preferredWidth: devStopInner.implicitWidth + 2
+                                                            Layout.preferredHeight: 24
+
+                                                            RowLayout {
+                                                                id: devStopInner
+                                                                anchors.centerIn: parent
+                                                                spacing: 6
+
+                                                                Rectangle {
+                                                                    Layout.preferredWidth: 11
+                                                                    Layout.preferredHeight: 11
+                                                                    radius: 6
+                                                                    color: modelData.hex
+                                                                    border.color: win.borderColor
+                                                                    border.width: 1
+                                                                }
+
+                                                                Label {
+                                                                    text: (win.selectedDevice && win.selectedDevice.colorSource === "theme")
+                                                                          ? win.themeKeyLabel(modelData.key)
+                                                                          : modelData.hex
+                                                                    font.pixelSize: 12
+                                                                    font.weight: selected ? Font.DemiBold : Font.Normal
+                                                                }
+                                                            }
+
+                                                            MouseArea {
+                                                                anchors.fill: parent
+                                                                onClicked: win.selectedDeviceColorIndex = modelData.index
+                                                            }
+                                                        }
+
                                                         Rectangle {
-                                                            Layout.preferredWidth: 10
-                                                            Layout.preferredHeight: 10
-                                                            radius: 5
-                                                            color: modelData.hex
-                                                        }
-                                                        Label {
-                                                            text: modelData.label
-                                                            font.pixelSize: 12
-                                                            font.weight: selected ? Font.DemiBold : Font.Normal
-                                                        }
-                                                    }
+                                                            visible: totalStops > 1
+                                                            Layout.preferredWidth: 18
+                                                            Layout.preferredHeight: 18
+                                                            radius: Math.min(4, theme.radius)
+                                                            color: rmDevColArea.containsMouse ? Qt.alpha(theme.colors.red, 0.18) : "transparent"
 
-                                                    MouseArea {
-                                                        anchors.fill: parent
-                                                        onClicked: if (win.selectedDevice) backend.setDeviceThemeRole(win.selectedDevice.id, modelData.key)
-                                                    }
-                                                }
-                                            }
-                                        }
+                                                            Label {
+                                                                anchors.centerIn: parent
+                                                                text: "×"
+                                                                font.pixelSize: 13
+                                                                color: rmDevColArea.containsMouse ? theme.colors.red : win.mutedColor
+                                                            }
 
-                                        // Custom Colors picker (when Color Source = Custom)
-                                        ColumnLayout {
-                                            visible: win.selectedDevice !== null && win.selectedDevice.colorSource === "custom"
-                                            Layout.fillWidth: true
-                                            spacing: 10
-
-                                            RowLayout {
-                                                spacing: 6
-                                                Rectangle {
-                                                    Layout.preferredHeight: 24
-                                                    Layout.preferredWidth: devPriTarget.implicitWidth + 14
-                                                    radius: Math.min(4, theme.radius)
-                                                    color: !win.editingDeviceSecondary ? theme.accent : theme.background
-                                                    border.color: !win.editingDeviceSecondary ? theme.accent : win.borderColor
-                                                    border.width: 1
-                                                    Label {
-                                                        id: devPriTarget
-                                                        anchors.centerIn: parent
-                                                        text: qsTr("Primary")
-                                                        font.pixelSize: 11
-                                                        color: !win.editingDeviceSecondary ? theme.accentForeground : theme.foreground
-                                                    }
-                                                    MouseArea { anchors.fill: parent; onClicked: win.editingDeviceSecondary = false }
-                                                }
-                                                Rectangle {
-                                                    Layout.preferredHeight: 24
-                                                    Layout.preferredWidth: devSecTarget.implicitWidth + 14
-                                                    radius: Math.min(4, theme.radius)
-                                                    color: win.editingDeviceSecondary ? theme.accent : theme.background
-                                                    border.color: win.editingDeviceSecondary ? theme.accent : win.borderColor
-                                                    border.width: 1
-                                                    Label {
-                                                        id: devSecTarget
-                                                        anchors.centerIn: parent
-                                                        text: qsTr("Secondary")
-                                                        font.pixelSize: 11
-                                                        color: win.editingDeviceSecondary ? theme.accentForeground : theme.foreground
-                                                    }
-                                                    MouseArea { anchors.fill: parent; onClicked: win.editingDeviceSecondary = true }
-                                                }
-                                            }
-
-                                            Flow {
-                                                Layout.fillWidth: true
-                                                spacing: 8
-
-                                                Repeater {
-                                                    model: backend.themePaletteSwatches
-                                                    delegate: Rectangle {
-                                                        required property var modelData
-                                                        readonly property string targetHex: win.selectedDevice
-                                                                                            ? (win.editingDeviceSecondary
-                                                                                               ? win.selectedDevice.customSecondaryColor
-                                                                                               : win.selectedDevice.customColor)
-                                                                                            : ""
-                                                        readonly property bool selected: targetHex === modelData.hex
-                                                        width: 28
-                                                        height: 28
-                                                        radius: Math.min(4, theme.radius)
-                                                        color: modelData.hex
-                                                        border.color: selected ? theme.foreground : win.borderColor
-                                                        border.width: selected ? 2 : 1
-
-                                                        MouseArea {
-                                                            anchors.fill: parent
-                                                            onClicked: {
-                                                                if (!win.selectedDevice)
-                                                                    return
-                                                                if (win.editingDeviceSecondary)
-                                                                    backend.setDeviceCustomSecondaryColor(win.selectedDevice.id, modelData.hex)
-                                                                else
-                                                                    backend.setDeviceCustomColor(win.selectedDevice.id, modelData.hex)
+                                                            MouseArea {
+                                                                id: rmDevColArea
+                                                                anchors.fill: parent
+                                                                hoverEnabled: true
+                                                                onClicked: {
+                                                                    if (!win.selectedDevice)
+                                                                        return
+                                                                    backend.removeDeviceColor(win.selectedDevice.id, modelData.index)
+                                                                    if (win.selectedDeviceColorIndex > 0 && win.selectedDeviceColorIndex >= totalStops - 1)
+                                                                        win.selectedDeviceColorIndex = Math.max(0, totalStops - 2)
+                                                                }
                                                             }
                                                         }
                                                     }
                                                 }
                                             }
 
-                                            RowLayout {
-                                                Layout.fillWidth: true
-                                                spacing: 12
+                                            Rectangle {
+                                                objectName: "addDeviceColorButton"
+                                                visible: win.selectedDevice !== null && win.selectedDevice.activeColors.length < 8
+                                                width: addDevColLbl.implicitWidth + 16
+                                                height: 30
+                                                radius: Math.min(4, theme.radius)
+                                                color: "transparent"
+                                                border.color: win.borderColor
+                                                border.width: 1
 
-                                                RowLayout {
-                                                    spacing: 8
-                                                    Rectangle {
-                                                        Layout.preferredWidth: 26
-                                                        Layout.preferredHeight: 26
-                                                        radius: Math.min(4, theme.radius)
-                                                        color: win.selectedDevice ? win.selectedDevice.customColor : "#FF00FF"
-                                                        border.color: win.borderColor
-                                                        border.width: 1
-                                                    }
-                                                    TextField {
-                                                        id: deviceHexField
-                                                        objectName: "deviceHexField"
-                                                        Layout.preferredWidth: 140
-                                                        placeholderText: qsTr("Device Hex Color")
-                                                        Material.roundedScale: theme.radius
-                                                        onEditingFinished: if (win.selectedDevice) backend.setDeviceCustomColor(win.selectedDevice.id, text)
-                                                        onAccepted: focus = false
-                                                    }
-                                                    Binding {
-                                                        target: deviceHexField
-                                                        property: "text"
-                                                        value: win.selectedDevice ? win.selectedDevice.customColor : ""
-                                                        when: !deviceHexField.activeFocus
-                                                    }
+                                                Label {
+                                                    id: addDevColLbl
+                                                    anchors.centerIn: parent
+                                                    text: qsTr("+ Add Color")
+                                                    font.pixelSize: 12
+                                                    font.weight: Font.Medium
+                                                    color: theme.accent
                                                 }
 
-                                                RowLayout {
-                                                    spacing: 8
-                                                    Rectangle {
-                                                        Layout.preferredWidth: 26
-                                                        Layout.preferredHeight: 26
-                                                        radius: Math.min(4, theme.radius)
-                                                        color: win.selectedDevice ? win.selectedDevice.customSecondaryColor : "#FFFF00"
-                                                        border.color: win.borderColor
-                                                        border.width: 1
-                                                    }
-                                                    TextField {
-                                                        id: deviceSecHexField
-                                                        objectName: "deviceSecHexField"
-                                                        Layout.preferredWidth: 140
-                                                        placeholderText: qsTr("Secondary Hex")
-                                                        Material.roundedScale: theme.radius
-                                                        onEditingFinished: if (win.selectedDevice) backend.setDeviceCustomSecondaryColor(win.selectedDevice.id, text)
-                                                        onAccepted: focus = false
-                                                    }
-                                                    Binding {
-                                                        target: deviceSecHexField
-                                                        property: "text"
-                                                        value: win.selectedDevice ? win.selectedDevice.customSecondaryColor : ""
-                                                        when: !deviceSecHexField.activeFocus
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    onClicked: {
+                                                        if (!win.selectedDevice)
+                                                            return
+                                                        const nextIdx = win.selectedDevice.activeColors.length
+                                                        backend.addDeviceColor(win.selectedDevice.id, "")
+                                                        win.selectedDeviceColorIndex = nextIdx
                                                     }
                                                 }
+                                            }
+                                        }
+
+                                        // Swatches to pick color for the selected device stop
+                                        Flow {
+                                            visible: win.selectedDevice !== null
+                                            Layout.fillWidth: true
+                                            spacing: 8
+
+                                            Repeater {
+                                                model: (win.selectedDevice && win.selectedDevice.colorSource === "theme")
+                                                       ? backend.availableThemeColors
+                                                       : backend.themePaletteSwatches
+                                                delegate: Rectangle {
+                                                    required property var modelData
+                                                    readonly property bool selected: win.activeDeviceSwatchHex === modelData.hex
+                                                    width: 28
+                                                    height: 28
+                                                    radius: Math.min(4, theme.radius)
+                                                    color: modelData.hex
+                                                    border.color: selected ? theme.foreground : win.borderColor
+                                                    border.width: selected ? 2 : 1
+
+                                                    MouseArea {
+                                                        anchors.fill: parent
+                                                        onClicked: {
+                                                            if (!win.selectedDevice)
+                                                                return
+                                                            const stops = win.selectedDevice.activeColors
+                                                            const idx = Math.max(0, Math.min(stops.length - 1, win.selectedDeviceColorIndex))
+                                                            if (win.selectedDevice.colorSource === "theme")
+                                                                backend.setDeviceColorAt(win.selectedDevice.id, idx, modelData.key)
+                                                            else
+                                                                backend.setDeviceColorAt(win.selectedDevice.id, idx, modelData.hex)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // Custom hex input for selected device stop
+                                        RowLayout {
+                                            visible: win.selectedDevice !== null && win.selectedDevice.colorSource === "custom"
+                                            Layout.fillWidth: true
+                                            spacing: 10
+
+                                            Rectangle {
+                                                Layout.preferredWidth: 26
+                                                Layout.preferredHeight: 26
+                                                radius: Math.min(4, theme.radius)
+                                                color: win.activeDeviceSwatchHex
+                                                border.color: win.borderColor
+                                                border.width: 1
+                                            }
+                                            TextField {
+                                                id: deviceHexField
+                                                objectName: "deviceHexField"
+                                                Layout.preferredWidth: 150
+                                                placeholderText: qsTr("Device Hex Color")
+                                                Material.roundedScale: theme.radius
+                                                onEditingFinished: {
+                                                    if (!win.selectedDevice)
+                                                        return
+                                                    const stops = win.selectedDevice.activeColors
+                                                    const idx = Math.max(0, Math.min(stops.length - 1, win.selectedDeviceColorIndex))
+                                                    backend.setDeviceColorAt(win.selectedDevice.id, idx, text)
+                                                }
+                                                onAccepted: focus = false
+                                            }
+                                            Binding {
+                                                target: deviceHexField
+                                                property: "text"
+                                                value: win.activeDeviceSwatchHex
+                                                when: !deviceHexField.activeFocus
                                             }
                                         }
 
