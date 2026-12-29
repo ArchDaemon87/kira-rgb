@@ -42,6 +42,9 @@ int main(int argc, char *argv[]) {
     app.setApplicationVersion("1.1.0");
 
     if (daemonMode) {
+        // Keep the background daemon alive without any GUI windows even after worker QEventLoopLockers release.
+        app.setQuitOnLastWindowClosed(false);
+        app.setQuitLockEnabled(false);
         std::signal(SIGINT, handleSignal);
         std::signal(SIGTERM, handleSignal);
 
