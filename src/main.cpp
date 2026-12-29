@@ -18,6 +18,7 @@
 #include "backend.h"
 #include "cli.h"
 #include "daemon_ipc.h"
+#include "rgb_driver.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -28,6 +29,82 @@ std::atomic<bool> gDaemonStopRequested{false};
 void handleSignal(int) {
     gDaemonStopRequested.store(true);
 }
+
+// Deterministic, hardware-free device set used only during `omarchy agent look app`
+// captures so offscreen screenshots never contend with a running daemon or expose host details.
+class DemoRgbDevice final : public RgbDevice {
+public:
+    explicit DemoRgbDevice(RgbDeviceInfo info) : m_info(std::move(info)) {}
+    RgbDeviceInfo &info() override { return m_info; }
+    const RgbDeviceInfo &info() const override { return m_info; }
+    bool applyColors(const QVector<RgbColor> &colors) override {
+        if (!colors.isEmpty())
+            m_info.previewColor = colors.first();
+        m_info.writeOk = true;
+        m_info.lastError.clear();
+        return true;
+    }
+
+private:
+    RgbDeviceInfo m_info;
+};
+
+class ScreenshotDemoScanner final : public HardwareScanner {
+public:
+    ScanResult scan() override {
+        ScanResult res;
+        auto add = [&](QString id, QString name, QString vendor, DeviceCategory cat,
+                       QString driver, QString transport, QString loc, QString fw,
+                       QVector<RgbZone> zones) {
+            RgbDeviceInfo info;
+            info.id = std::move(id);
+            info.name = std::move(name);
+            info.vendor = std::move(vendor);
+            info.category = cat;
+            info.driver = std::move(driver);
+            info.transport = std::move(transport);
+            info.location = std::move(loc);
+            info.firmware = std::move(fw);
+            info.zones = std::move(zones);
+            res.devices.push_back(std::make_unique<DemoRgbDevice>(std::move(info)));
+        };
+
+        add("demo:mb", "Aura Mainboard Controller", "ASUS", DeviceCategory::Motherboard,
+            "asus_aura_usb", "USB HID", "/dev/hidraw0", "AULA3-DEMO",
+            {{"mainboard", "Mainboard LEDs", 9, 9, 9, false},
+             {"argb1", "Addressable RGB Header 1", 120, 0, 500, true},
+             {"argb2", "Addressable RGB Header 2", 120, 0, 500, true}});
+        add("demo:gpu", "Radeon Graphics Shroud", "ASUS", DeviceCategory::Gpu,
+            "ene_smbus", "I2C SMBus", "/dev/i2c-10 @ 0x67", "AUMA0-DEMO",
+            {{"gpu", "GPU Shroud", 22, 22, 22, false}});
+        add("demo:ram1", "Vengeance RGB Pro #1", "Corsair", DeviceCategory::Memory,
+            "corsair_dram", "I2C SMBus", "/dev/i2c-1 @ 0x58", "1.3.66",
+            {{"dimm", "DIMM Bar", 10, 10, 10, false}});
+        add("demo:ram2", "Vengeance RGB Pro #2", "Corsair", DeviceCategory::Memory,
+            "corsair_dram", "I2C SMBus", "/dev/i2c-1 @ 0x59", "1.3.66",
+            {{"dimm", "DIMM Bar", 10, 10, 10, false}});
+        add("demo:fans", "UNI Hub SL Fan Controller", "Lian Li", DeviceCategory::FanHub,
+            "lianli_unihub", "USB HID", "/dev/hidraw1", "v1.8",
+            {{"ch1", "Channel 1", 4, 0, 4, true},
+             {"ch2", "Channel 2", 4, 0, 4, true},
+             {"ch3", "Channel 3", 4, 0, 4, true},
+             {"ch4", "Channel 4", 4, 0, 4, true}});
+        add("demo:aio", "Commander Core AIO", "Corsair", DeviceCategory::Cooler,
+            "corsair_commander_core", "USB HID", "/dev/hidraw2", "2.11.221",
+            {{"pump", "AIO Pump", 29, 29, 29, false},
+             {"fan1", "Fan Header 1", 8, 0, 34, true},
+             {"fan2", "Fan Header 2", 8, 0, 34, true},
+             {"fan3", "Fan Header 3", 8, 0, 34, true}});
+
+        res.diagnostics.append({
+            QStringLiteral("info"),
+            QStringLiteral("Demo Hardware"),
+            QStringLiteral("All 6 controllers initialized and verified."),
+            QString(),
+        });
+        return res;
+    }
+};
 
 } // namespace
 
@@ -95,7 +172,7 @@ int main(int argc, char *argv[]) {
 
     Theme theme;
     Backend backend(&theme,
-                    nullptr,
+                    isScreenshotMode ? std::make_unique<ScreenshotDemoScanner>() : nullptr,
                     isScreenshotMode ? screenshotCfgDir.path() : QString(),
                     true,
                     false,

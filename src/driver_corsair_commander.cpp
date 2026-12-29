@@ -112,12 +112,15 @@ bool CorsairCommanderCoreDevice::enterSoftwareMode() {
 }
 
 bool CorsairCommanderCoreDevice::readEndpoint(uint8_t endpoint, QByteArray &out) {
-    const uint8_t openCmd[] = {0x0D, 0x00, endpoint};
-    if (!sendCommand(openCmd, sizeof(openCmd)))
-        return false;
-
     static constexpr uint8_t kRead[] = {0x08, 0x00};
     static constexpr uint8_t kClose[] = {0x05, 0x01, 0x00};
+    const uint8_t openCmd[] = {0x0D, 0x00, endpoint};
+    if (!sendCommand(openCmd, sizeof(openCmd))) {
+        // Handle 0x00 may have been left open by an interrupted transfer; close and retry once.
+        sendCommand(kClose, sizeof(kClose));
+        if (!sendCommand(openCmd, sizeof(openCmd)))
+            return false;
+    }
 
     QByteArray resp;
     const bool ok = sendCommand(kRead, sizeof(kRead), nullptr, 0, &resp);
@@ -132,13 +135,16 @@ bool CorsairCommanderCoreDevice::readEndpoint(uint8_t endpoint, QByteArray &out)
 
 bool CorsairCommanderCoreDevice::writeEndpoint(uint8_t endpoint, const uint8_t dataType[2],
                                                const uint8_t *data, size_t len) {
-    const uint8_t openCmd[] = {0x0D, 0x00, endpoint};
-    if (!sendCommand(openCmd, sizeof(openCmd)))
-        return false;
-
     static constexpr uint8_t kWriteFirst[] = {0x06, 0x00};
     static constexpr uint8_t kWriteMore[] = {0x07, 0x00};
     static constexpr uint8_t kClose[] = {0x05, 0x01, 0x00};
+    const uint8_t openCmd[] = {0x0D, 0x00, endpoint};
+    if (!sendCommand(openCmd, sizeof(openCmd))) {
+        // Handle 0x00 may have been left open by an interrupted transfer; close and retry once.
+        sendCommand(kClose, sizeof(kClose));
+        if (!sendCommand(openCmd, sizeof(openCmd)))
+            return false;
+    }
 
     // First packet carries 4-byte LE (len + 2) + 2-byte dataType + up to (reportLen - 10) bytes.
     const size_t firstMax = m_reportLen - 10;
@@ -291,6 +297,10 @@ bool CorsairCommanderCoreDevice::applyColors(const QVector<RgbColor> &colors) {
         m_lastWriteTimer.restart();
         if (!colors.isEmpty())
             m_info.previewColor = colors.first();
+    } else {
+        // Force a clean software-mode re-handshake on the next frame (e.g. after suspend/resume or HID contention).
+        m_inSoftwareMode = false;
+        m_controllerInitialized = false;
     }
     return ok;
 }

@@ -675,7 +675,7 @@ ApplicationWindow {
                                         }
                                         Label {
                                             visible: backend.themeSymphony
-                                            text: qsTr("Select any component on the left to customize its effect")
+                                            text: qsTr("Select any component to customize its effect")
                                             font.pixelSize: 11
                                             color: win.mutedColor
                                         }
@@ -1894,9 +1894,11 @@ ApplicationWindow {
 
                             ColumnLayout {
                                 id: diagRowCol
-                                x: 12
-                                y: 10
-                                width: parent.width - 24
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 12
                                 spacing: 4
 
                                 RowLayout {

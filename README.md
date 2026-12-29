@@ -10,6 +10,10 @@
 
 Lyra replaces legacy multi-platform RGB bloat with a fast, single-binary Qt Quick application that scans your USB HID, I2C/SMBus, and Linux sysfs hardware in ~360 ms, configures zones automatically, syncs live with your Omarchy desktop theme, and drives every controller in lockstep.
 
+<p align="center">
+  <img src="share/screenshot.png" alt="Lyra — Omarchy RGB Lighting Controller" width="880" />
+</p>
+
 ## Features
 
 - **Zero-config hardware auto-discovery**: Native Linux C++ drivers for ASUS Aura USB motherboards (auto-sizing 3-pin ARGB headers to 120 LEDs so case strips work immediately), Lian Li UNI Hub SL v1.8 (with full 194-byte `SendColor` frames and proper Static/Off sync), Corsair Commander Core / Core XT / ST (auto-querying connected pump and fan ports), Corsair Vengeance RGB Pro / Dominator Platinum SMBus DRAM modules, ASUS/ENE SMBus GPUs, and Linux `/sys/class/leds` multicolor LEDs.
@@ -25,7 +29,7 @@ Lyra replaces legacy multi-platform RGB bloat with a fast, single-binary Qt Quic
 | --- | --- |
 | `Space` | Toggle Lights Off / On |
 | `T` | Sync with Omarchy theme |
-| `1` – `8` | Switch lighting mode |
+| `1` – `9` | Switch lighting mode |
 | `Up` / `Down` | Select All Devices or an individual controller |
 | `R` | Rescan hardware |
 | `S` | Save current lighting profile |

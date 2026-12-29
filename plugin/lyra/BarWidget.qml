@@ -17,7 +17,9 @@ BarWidget {
   readonly property int chipRadius: Math.min(4, Style.cornerRadius)
   readonly property color onAccentColor: {
     var c = Commons.Color.accent
-    return (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) > 0.5 ? "#0b0b12" : "#ffffff"
+    var lin = function(v) { return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4) }
+    var lum = 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+    return lum > 0.179 ? "#000000" : "#ffffff"
   }
 
   property bool popupOpen: false
