@@ -1,15 +1,22 @@
-# OmaRGB
+<p align="center">
+  <img src="share/aurora.jpg" alt="Aurora — OmaRGB Mascot" width="320" />
+</p>
 
-Modern, Linux-native RGB lighting controller built for Omarchy.
+<h1 align="center">OmaRGB</h1>
 
-OmaRGB replaces legacy multi-platform RGB bloat with a fast, single-binary Qt Quick application that scans your USB HID, I2C/SMBus, and Linux sysfs hardware in ~160 ms, configures zones automatically, syncs live with your Omarchy desktop theme, and drives every controller in lockstep.
+<p align="center">
+  <strong>Modern, Linux-native RGB lighting controller built for Omarchy.</strong><br />
+  <em>Featuring Aurora, the OmaRGB mascot.</em>
+</p>
+
+OmaRGB replaces legacy multi-platform RGB bloat with a fast, single-binary Qt Quick application that scans your USB HID, I2C/SMBus, and Linux sysfs hardware in ~360 ms, configures zones automatically, syncs live with your Omarchy desktop theme, and drives every controller in lockstep.
 
 ## Features
 
 - **Zero-config hardware auto-discovery**: Native Linux C++ drivers for ASUS Aura USB motherboards (auto-sizing 3-pin ARGB headers to 120 LEDs so case strips work immediately), Lian Li UNI Hub SL v1.8 (with full 194-byte `SendColor` frames and proper Static/Off sync), Corsair Commander Core / Core XT / ST (auto-querying connected pump and fan ports), Corsair Vengeance RGB Pro / Dominator Platinum SMBus DRAM modules, ASUS/ENE SMBus GPUs, and Linux `/sys/class/leds` multicolor LEDs.
 - **Theme Symphony & 17 Synchronized Effects**: Automatic multi-color Omarchy theme orchestration (`Theme Symphony`) plus `Omarchy Solid`, `Lights Off`, `Static`, `Breathing`, `Gradient Wave`, `Comet`, `Rain`, `Starry Night`, `Aurora`, `Visor`, `Marquee`, `Runway`, `Color Shift`, `Plasma`, `Rainbow Wave`, and `Spectrum Cycle` — all following your live Omarchy `colors.toml` palette or custom colors.
 - **Per-component effects & zone sizing**: Pick a unique effect, live theme color role (`Primary`, `Secondary`, `Tertiary`, or `Full Palette`) or custom hex colors, independent speed, and category-wide apply (e.g. all RAM sticks at once) for every controller.
-- **Background daemon & Omarchy top bar applet**: `omargb daemon` (`omargb.service`, ~8 MB RAM) keeps animations, live theme sync, and keep-alives running continuously with zero bus contention over `$XDG_RUNTIME_DIR/omargb.sock`, paired with the `vince.omargb` Omarchy bar widget.
+- **Background daemon & Omarchy top bar applet**: `omargb daemon` (`omargb.service`, ~7 MB RAM) keeps animations, live theme sync, and keep-alives running continuously with zero bus contention over `$XDG_RUNTIME_DIR/omargb.sock`, paired with the included Omarchy shell bar widget (`plugin/omargb`).
 - **Actionable hardware diagnostics**: Clearly reports missing `/dev/hidraw*` or `/dev/i2c-*` permissions, competing daemons, hardware write errors, and unsupported firmware instead of silently doing less.
 - **Headless CLI**: Drive OmaRGB from Hyprland keybinds, scripts, or agents with `--json` output.
 
