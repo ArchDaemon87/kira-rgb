@@ -19,6 +19,7 @@
 
 #include "backend.h"
 #include "cli.h"
+#include "daemon_ipc.h"
 #include "effects_engine.h"
 #include "rgb_driver.h"
 #include "theme.h"
@@ -328,6 +329,48 @@ private slots:
         const auto runway = renderEffectFrame(10, 0.25, p);
         QCOMPARE(runway.size(), 10);
         QVERIFY(runway[0] != runway[5]);
+
+        // Verify multi-color ThemeRoles extraction and all extended OpenRGB-style effects.
+        QHash<QString, QColor> themeColors{
+            {"accent", QColor("#65F5D4")},
+            {"splash_accent", QColor("#FF9957")},
+            {"cyan", QColor("#65F5D4")},
+            {"magenta", QColor("#E695FF")},
+            {"blue", QColor("#8EA6FF")},
+            {"red", QColor("#FF6D79")},
+        };
+        const ThemeRoles roles = deriveThemeRoles(themeColors);
+        QCOMPARE(roles.accent, (RgbColor{0x65, 0xF5, 0xD4}));
+        QCOMPARE(roles.secondary, (RgbColor{0xFF, 0x99, 0x57}));
+        QCOMPARE(roles.tertiary, (RgbColor{0xE6, 0x95, 0xFF}));
+        QVERIFY(roles.palette.size() >= 4);
+
+        const QVector<EffectId> extended = {
+            EffectId::GradientWave, EffectId::Comet, EffectId::Rain, EffectId::StarryNight,
+            EffectId::Aurora,       EffectId::Visor, EffectId::Marquee, EffectId::Plasma,
+        };
+        for (EffectId eid : extended) {
+            EffectParams ep;
+            ep.effect = eid;
+            ep.brightness = 100;
+            applyRolePalette(ep, ColorSource::Theme, ThemeRole::Palette, roles, {}, {});
+            ep.deviceSeed = 1;
+            const auto f1 = renderEffectPhase(12, 0.35, ep);
+            QCOMPARE(f1.size(), 12);
+            int litSum = 0;
+            for (const auto &c : f1)
+                litSum += int(c.r) + int(c.g) + int(c.b);
+            QVERIFY(litSum > 0);
+        }
+
+        // Rain cascades differently per RAM stick via deviceSeed.
+        EffectParams rainA;
+        rainA.effect = EffectId::Rain;
+        applyRolePalette(rainA, ColorSource::Theme, ThemeRole::Palette, roles, {}, {});
+        rainA.deviceSeed = 1;
+        EffectParams rainB = rainA;
+        rainB.deviceSeed = 2;
+        QVERIFY(renderEffectPhase(10, 0.42, rainA) != renderEffectPhase(10, 0.42, rainB));
     }
 
     void hexColorParsingValidatesStrictly() {
@@ -347,7 +390,9 @@ private slots:
     void backendScansTurnsOffAndFollowsThemeLive() {
         QTemporaryDir dir, cfgDir;
         QVERIFY(QDir(dir.path()).mkpath("theme"));
-        QVERIFY(write(dir.path() + "/theme/colors.toml", "accent = \"#00AAFF\"\nbackground = \"#101218\"\nforeground = \"#ECEFF4\"\n"));
+        QVERIFY(write(dir.path() + "/theme/colors.toml",
+                      "accent = \"#00AAFF\"\nsplash_accent = \"#FF9957\"\nmagenta = \"#E695FF\"\n"
+                      "background = \"#101218\"\nforeground = \"#ECEFF4\"\n"));
 
         Theme theme(dir.path());
         auto log = std::make_shared<FakeDeviceLog>();
@@ -356,8 +401,15 @@ private slots:
 
         QCOMPARE(backend.deviceCount(), 2);
         QCOMPARE(backend.totalLeds(), 249 + 16);
-        QVERIFY(backend.themeSync());
+        // Default mode is ThemeSymphony: Lian Li fan hub uses Secondary theme color (#FF9957).
+        QVERIFY(backend.themeSymphony());
         QCOMPARE(log->lastFrame("lianli:6243168001").size(), 16);
+        QCOMPARE(log->lastFrame("lianli:6243168001")[0], (RgbColor{0xFF, 0x99, 0x57}));
+
+        // Solid Omarchy Theme sync applies accent across all devices.
+        backend.enableThemeSync();
+        QVERIFY(backend.flushHardwareSync());
+        QVERIFY(backend.themeSync());
         QCOMPARE(log->lastFrame("lianli:6243168001")[0], (RgbColor{0x00, 0xAA, 0xFF}));
         QCOMPARE(log->lastFrame("asus_aura:0b05:18f3")[0], (RgbColor{0x00, 0xAA, 0xFF}));
 
@@ -377,6 +429,72 @@ private slots:
         QVERIFY(write(dir.path() + "/theme/colors.toml", "accent = \"#FF4422\"\nbackground = \"#101218\"\nforeground = \"#ECEFF4\"\n"));
         QTRY_COMPARE(theme.accent(), QColor("#FF4422"));
         QTRY_COMPARE(log->lastFrame("lianli:6243168001")[0], (RgbColor{0xFF, 0x44, 0x22}));
+    }
+
+    void perDeviceEffectsAndDaemonIpcRoundTrip() {
+        QTemporaryDir themeDir, cfgDir, sockDir;
+        QVERIFY(QDir(themeDir.path()).mkpath("theme"));
+        QVERIFY(write(themeDir.path() + "/theme/colors.toml",
+                      "accent = \"#65F5D4\"\nsplash_accent = \"#FF9957\"\nmagenta = \"#E695FF\"\n"));
+        Theme theme(themeDir.path());
+        auto log = std::make_shared<FakeDeviceLog>();
+        Backend backend(&theme, std::make_unique<FakeScanner>(log), cfgDir.path(), false);
+        backend.scanHardwareSync();
+
+        // Assign independent per-device Rain + Theme Tertiary role on Lian Li, persist, and reload.
+        backend.setDeviceEffectByName("lianli:6243168001", "comet");
+        backend.setDeviceThemeRole("lianli:6243168001", "tertiary");
+        backend.setDeviceSpeed("lianli:6243168001", 72);
+        backend.saveConfigNow();
+
+        auto log2 = std::make_shared<FakeDeviceLog>();
+        Backend reloaded(&theme, std::make_unique<FakeScanner>(log2), cfgDir.path(), false);
+        reloaded.scanHardwareSync();
+        bool foundCustom = false;
+        for (const auto &v : reloaded.devices()) {
+            const auto m = v.toMap();
+            if (m.value("id").toString() == "lianli:6243168001") {
+                QCOMPARE(m.value("syncWithGlobal").toBool(), false);
+                QCOMPARE(m.value("deviceEffectKey").toString(), QString("comet"));
+                QCOMPARE(m.value("themeRole").toString(), QString("tertiary"));
+                QCOMPARE(m.value("deviceSpeed").toInt(), 72);
+                foundCustom = true;
+            }
+        }
+        QVERIFY(foundCustom);
+
+        // DaemonServer JSON-RPC round-trip over a temp UNIX socket (run client off main thread so server event loop runs).
+        const QString sockPath = sockDir.path() + "/omargb-test.sock";
+        DaemonServer server(&reloaded, sockPath);
+        QString startErr;
+        QVERIFY2(server.start(&startErr), qPrintable(startErr));
+
+        auto rpc = [&](const QJsonObject &req, QJsonObject *outResp) -> bool {
+            bool ok = false;
+            std::atomic<bool> done{false};
+            QThread *t = QThread::create([&] {
+                ok = daemonSendRequest(sockPath, req, outResp);
+                done.store(true);
+            });
+            t->start();
+            while (!done.load())
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+            t->wait();
+            delete t;
+            return ok;
+        };
+
+        QJsonObject resp;
+        QVERIFY(rpc({{"cmd", "ping"}}, &resp));
+        QVERIFY(resp.value("pong").toBool());
+
+        QVERIFY(rpc({{"cmd", "setBrightness"}, {"value", 65}, {"syncFlush", true}}, &resp));
+        QVERIFY(resp.value("ok").toBool());
+        QCOMPARE(resp.value("state").toObject().value("brightness").toInt(), 65);
+
+        QVERIFY(rpc({{"cmd", "off"}, {"syncFlush", true}}, &resp));
+        QVERIFY(resp.value("ok").toBool());
+        QCOMPARE(log2->lastFrame("lianli:6243168001")[0], (RgbColor{0, 0, 0}));
     }
 
     void slowDeviceCoalescesFinalLightsOff() {
@@ -547,11 +665,19 @@ private slots:
         QCOMPARE(colorDoc.value("primaryColor").toString(), QString("#00FF88"));
         QCOMPARE(colorDoc.value("brightness").toInt(), 80);
 
-        // per-device target
+        // per-device target (custom color + device subcommand with effect/role)
         QCOMPARE(runCli({"omargb", "color", "#112233", "--device", "Lian Li", "--json"},
                         std::make_unique<FakeScanner>(log), cfgDir.path(), &out, &err),
                  0);
         QCOMPARE(log->lastFrame("lianli:6243168001")[0], (RgbColor{0x0D, 0x1B, 0x28})); // 80% brightness of #112233
+
+        QCOMPARE(runCli({"omargb", "device", "Lian Li", "--effect", "comet", "--role", "secondary", "--json"},
+                        std::make_unique<FakeScanner>(log), cfgDir.path(), &out, &err),
+                 0);
+        QCOMPARE(runCli({"omargb", "symphony", "--brightness", "90", "--json"},
+                        std::make_unique<FakeScanner>(log), cfgDir.path(), &out, &err),
+                 0);
+        QCOMPARE(QJsonDocument::fromJson(out.toUtf8()).object().value("effect").toString(), QString("symphony"));
 
         // profile save / list / delete
         QCOMPARE(runCli({"omargb", "profile", "save", "Night", "--json"},

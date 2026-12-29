@@ -8,22 +8,66 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QTemporaryDir>
+#include <QTextStream>
 #include <QTimer>
 #include <QUrl>
 
+#include <atomic>
+#include <csignal>
+
 #include "backend.h"
 #include "cli.h"
+#include "daemon_ipc.h"
 #include "theme.h"
 #include "translator.h"
 
+namespace {
+
+std::atomic<bool> gDaemonStopRequested{false};
+
+void handleSignal(int) {
+    gDaemonStopRequested.store(true);
+}
+
+} // namespace
+
 int main(int argc, char *argv[]) {
-    const bool headless = isHeadlessCliInvocation(argc, argv);
+    const bool daemonMode = isDaemonInvocation(argc, argv);
+    const bool headless = daemonMode || isHeadlessCliInvocation(argc, argv);
     if (headless && !qEnvironmentVariableIsSet("QT_QPA_PLATFORM"))
         qputenv("QT_QPA_PLATFORM", "offscreen");
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("omargb");
-    app.setApplicationVersion("1.0.0");
+    app.setApplicationVersion("1.1.0");
+
+    if (daemonMode) {
+        std::signal(SIGINT, handleSignal);
+        std::signal(SIGTERM, handleSignal);
+
+        Theme theme;
+        Backend backend(&theme, nullptr, {}, false, false, false, false);
+        backend.scanHardwareSync(true);
+
+        DaemonServer server(&backend);
+        QString startErr;
+        if (!server.start(&startErr)) {
+            QTextStream(stderr) << "Error: failed to start OmaRGB daemon: " << startErr << "\n";
+            return 1;
+        }
+
+        QTimer stopPoll;
+        stopPoll.setInterval(200);
+        QObject::connect(&stopPoll, &QTimer::timeout, &app, [&] {
+            if (gDaemonStopRequested.load())
+                app.quit();
+        });
+        stopPoll.start();
+
+        const int rc = app.exec();
+        backend.saveConfigNow();
+        return rc;
+    }
 
     if (headless)
         return runCli(app.arguments());
@@ -47,11 +91,13 @@ int main(int argc, char *argv[]) {
     QTemporaryDir screenshotCfgDir;
 
     Theme theme;
-    Backend backend(&theme, nullptr,
+    Backend backend(&theme,
+                    nullptr,
                     isScreenshotMode ? screenshotCfgDir.path() : QString(),
                     true,
                     false,
-                    isScreenshotMode);
+                    isScreenshotMode,
+                    !isScreenshotMode);
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);

@@ -9,6 +9,9 @@ constexpr uint16_t kRegDeviceName = 0x1000;
 constexpr uint16_t kRegConfigLeds02 = 0x1C02;
 constexpr uint16_t kRegConfigLeds03 = 0x1C03;
 constexpr uint16_t kRegDirectMode = 0x8020;
+constexpr uint16_t kRegMode = 0x8021;
+constexpr uint16_t kRegSpeed = 0x8022;
+constexpr uint16_t kRegDirection = 0x8023;
 constexpr uint16_t kRegApply = 0x80A0;
 constexpr uint8_t kCmdSetAddress = 0x00;
 constexpr uint8_t kCmdWriteByte = 0x01;
@@ -113,9 +116,15 @@ bool EneSmbusGpuDevice::applyColors(const QVector<RgbColor> &colors) {
         return true;
 
     if (!m_directInitialized) {
-        // Activating ENE Direct mode requires setting 0x8020=0x01 and committing immediately with 0x80A0=0x01.
-        if (!writeRegisterByte(kRegDirectMode, 0x01) || !writeRegisterByte(kRegApply, 0x01))
+        // Reset ENE mode/speed/direction control registers before enabling Direct mode (0x8020=0x01,
+        // 0x80A0=0x01) so the GPU recovers cleanly even if cold boot or another tool left 0x8021 off/invalid.
+        if (!writeRegisterByte(kRegMode, 0x01)
+            || !writeRegisterByte(kRegSpeed, 0x00)
+            || !writeRegisterByte(kRegDirection, 0x00)
+            || !writeRegisterByte(kRegDirectMode, 0x01)
+            || !writeRegisterByte(kRegApply, 0x01)) {
             return false;
+        }
         m_directInitialized = true;
     }
 

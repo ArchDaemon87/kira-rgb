@@ -6,6 +6,9 @@
 #include <QStringList>
 #include <memory>
 
+// Returns true for `omargb daemon` (persistent background lighting & IPC service).
+bool isDaemonInvocation(int argc, char *argv[]);
+
 // Returns true for any invocation that should run headlessly (everything except bare `omargb` or `omargb open`).
 bool isHeadlessCliInvocation(int argc, char *argv[]);
 

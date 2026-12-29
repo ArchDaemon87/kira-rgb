@@ -5,10 +5,10 @@ import QtQuick.Layouts
 
 ApplicationWindow {
     id: win
-    width: 1060
-    height: 700
-    minimumWidth: 760
-    minimumHeight: 520
+    width: 1100
+    height: 740
+    minimumWidth: 780
+    minimumHeight: 540
     visible: true
     title: "OmaRGB"
     color: theme.background
@@ -35,32 +35,77 @@ ApplicationWindow {
                                            || win.activeFocusItem instanceof TextEdit))
 
     property bool editingSecondary: false
+    property bool editingDeviceSecondary: false
 
     readonly property var selectedDevice: (backend.selectedDeviceIndex > 0
                                            && backend.selectedDeviceIndex <= backend.devices.length)
                                           ? backend.devices[backend.selectedDeviceIndex - 1]
                                           : null
 
+    readonly property int selectedCategoryCount: {
+        if (!win.selectedDevice)
+            return 0
+        let count = 0
+        const cat = win.selectedDevice.category
+        for (let i = 0; i < backend.devices.length; ++i) {
+            if (backend.devices[i].category === cat)
+                count++
+        }
+        return count
+    }
+
     readonly property string selectedDeviceError: (win.selectedDevice && backend.deviceErrors[win.selectedDevice.id])
                                                   ? String(backend.deviceErrors[win.selectedDevice.id])
                                                   : ""
 
     readonly property var effectCatalog: [
-        { id: 0, key: "1", title: qsTr("Lights Off"), subtitle: qsTr("Blackout all synced LEDs"), animated: false, dualColor: false, singleColor: false },
-        { id: 1, key: "2", title: qsTr("Omarchy Theme"), subtitle: qsTr("Follow desktop colors live"), animated: false, dualColor: false, singleColor: false },
-        { id: 2, key: "3", title: qsTr("Static"), subtitle: qsTr("Solid synchronized color"), animated: false, dualColor: false, singleColor: true },
-        { id: 3, key: "4", title: qsTr("Breathing"), subtitle: qsTr("Smooth pulsing glow"), animated: true, dualColor: false, singleColor: true },
-        { id: 4, key: "5", title: qsTr("Rainbow Wave"), subtitle: qsTr("Flowing spectrum sweep"), animated: true, dualColor: false, singleColor: false },
-        { id: 5, key: "6", title: qsTr("Spectrum Cycle"), subtitle: qsTr("Full-system color cycle"), animated: true, dualColor: false, singleColor: false },
-        { id: 6, key: "7", title: qsTr("Color Shift"), subtitle: qsTr("Crossfade two colors"), animated: true, dualColor: true, singleColor: true },
-        { id: 7, key: "8", title: qsTr("Runway"), subtitle: qsTr("Dual-color flowing chase"), animated: true, dualColor: true, singleColor: true }
+        { id: 8,  key: "1", keyName: "symphony", title: qsTr("Theme Symphony"), subtitle: qsTr("Multi-color theme scene"), animated: true,  dualColor: false },
+        { id: 1,  key: "2", keyName: "theme",    title: qsTr("Omarchy Solid"),  subtitle: qsTr("Single desktop accent"),   animated: false, dualColor: false },
+        { id: 0,  key: "3", keyName: "off",      title: qsTr("Lights Off"),     subtitle: qsTr("Blackout all LEDs"),       animated: false, dualColor: false },
+        { id: 2,  key: "4", keyName: "static",   title: qsTr("Static"),         subtitle: qsTr("Solid color"),             animated: false, dualColor: false },
+        { id: 3,  key: "5", keyName: "breathing",title: qsTr("Breathing"),      subtitle: qsTr("Smooth pulsing glow"),     animated: true,  dualColor: false },
+        { id: 9,  key: "6", keyName: "gradient", title: qsTr("Gradient Wave"),  subtitle: qsTr("Flowing palette wave"),    animated: true,  dualColor: true  },
+        { id: 10, key: "7", keyName: "comet",    title: qsTr("Comet"),          subtitle: qsTr("Shooting glowing trail"),  animated: true,  dualColor: true  },
+        { id: 11, key: "8", keyName: "rain",     title: qsTr("Rain"),           subtitle: qsTr("Cascading light drops"),   animated: true,  dualColor: true  },
+        { id: 12, key: "9", keyName: "starry",   title: qsTr("Starry Night"),   subtitle: qsTr("Twinkling starfield"),     animated: true,  dualColor: true  },
+        { id: 13, key: "",  keyName: "aurora",   title: qsTr("Aurora"),         subtitle: qsTr("Northern lights ribbons"), animated: true,  dualColor: true  },
+        { id: 14, key: "",  keyName: "visor",    title: qsTr("Visor"),          subtitle: qsTr("Sweeping scanner beam"),   animated: true,  dualColor: true  },
+        { id: 15, key: "",  keyName: "marquee",  title: qsTr("Marquee"),        subtitle: qsTr("Chasing light bands"),     animated: true,  dualColor: true  },
+        { id: 7,  key: "",  keyName: "runway",   title: qsTr("Runway"),         subtitle: qsTr("Dual-color wave chase"),   animated: true,  dualColor: true  },
+        { id: 6,  key: "",  keyName: "shift",    title: qsTr("Color Shift"),    subtitle: qsTr("Smooth color crossfade"),  animated: true,  dualColor: true  },
+        { id: 16, key: "",  keyName: "plasma",   title: qsTr("Plasma"),         subtitle: qsTr("Organic shifting waves"),  animated: true,  dualColor: true  },
+        { id: 4,  key: "",  keyName: "rainbow",  title: qsTr("Rainbow Wave"),   subtitle: qsTr("Full spectrum sweep"),     animated: true,  dualColor: false },
+        { id: 5,  key: "",  keyName: "spectrum", title: qsTr("Spectrum Cycle"), subtitle: qsTr("Synchronized hue cycle"),  animated: true,  dualColor: false }
     ]
 
-    readonly property var activeEffectInfo: effectCatalog[Math.max(0, Math.min(effectCatalog.length - 1, backend.activeEffect))]
+    readonly property var deviceEffectCatalog: [
+        { id: 2,  title: qsTr("Static"),         dualColor: false, animated: false },
+        { id: 3,  title: qsTr("Breathing"),      dualColor: false, animated: true  },
+        { id: 9,  title: qsTr("Gradient Wave"),  dualColor: true,  animated: true  },
+        { id: 10, title: qsTr("Comet"),          dualColor: true,  animated: true  },
+        { id: 11, title: qsTr("Rain"),           dualColor: true,  animated: true  },
+        { id: 12, title: qsTr("Starry Night"),   dualColor: true,  animated: true  },
+        { id: 13, title: qsTr("Aurora"),         dualColor: true,  animated: true  },
+        { id: 14, title: qsTr("Visor"),          dualColor: true,  animated: true  },
+        { id: 15, title: qsTr("Marquee"),        dualColor: true,  animated: true  },
+        { id: 7,  title: qsTr("Runway"),         dualColor: true,  animated: true  },
+        { id: 6,  title: qsTr("Color Shift"),    dualColor: true,  animated: true  },
+        { id: 16, title: qsTr("Plasma"),         dualColor: true,  animated: true  },
+        { id: 4,  title: qsTr("Rainbow Wave"),   dualColor: false, animated: true  },
+        { id: 5,  title: qsTr("Spectrum Cycle"), dualColor: false, animated: true  }
+    ]
 
-    readonly property string activeSwatchHex: (win.activeEffectInfo.dualColor && win.editingSecondary)
+    readonly property var activeEffectInfo: {
+        for (let i = 0; i < effectCatalog.length; ++i) {
+            if (effectCatalog[i].id === backend.activeEffect)
+                return effectCatalog[i]
+        }
+        return effectCatalog[0]
+    }
+
+    readonly property string activeSwatchHex: (win.activeEffectInfo.dualColor && win.editingSecondary && !backend.useThemeColors)
                                               ? backend.secondaryColor
-                                              : (backend.themeSync ? String(theme.accent).toUpperCase() : backend.primaryColor)
+                                              : (backend.useThemeColors ? backend.themeAccentColor : backend.primaryColor)
 
     readonly property string maxDiagnosticSeverity: {
         let level = "info"
@@ -75,6 +120,21 @@ ApplicationWindow {
     onActiveEffectInfoChanged: {
         if (!activeEffectInfo.dualColor)
             editingSecondary = false
+    }
+
+    function effectTitleByKey(keyName) {
+        for (let i = 0; i < effectCatalog.length; ++i) {
+            if (effectCatalog[i].keyName === keyName)
+                return effectCatalog[i].title
+        }
+        return qsTr("Static")
+    }
+
+    function roleLabel(role) {
+        if (role === "secondary") return qsTr("Secondary")
+        if (role === "tertiary") return qsTr("Tertiary")
+        if (role === "palette") return qsTr("Full Palette")
+        return qsTr("Primary")
     }
 
     function categoryLabel(cat) {
@@ -113,7 +173,7 @@ ApplicationWindow {
 
     // Keyboard-first shortcuts (all disabled while typing in any field, SpinBox, or dialog).
     Shortcut { sequence: "Space"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.toggleLights() }
-    Shortcut { sequence: "T"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.enableThemeSync() }
+    Shortcut { sequence: "T"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.enableThemeSymphony() }
     Shortcut { sequence: "R"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.scanHardware() }
     Shortcut { sequence: "S"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: profileDialog.open() }
     Shortcut {
@@ -139,14 +199,15 @@ ApplicationWindow {
                 deviceList.positionViewAtIndex(backend.selectedDeviceIndex - 1, ListView.Contain)
         }
     }
-    Shortcut { sequence: "1"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.setEffect(0) }
+    Shortcut { sequence: "1"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.setEffect(8) }
     Shortcut { sequence: "2"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.setEffect(1) }
-    Shortcut { sequence: "3"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.setEffect(2) }
-    Shortcut { sequence: "4"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.setEffect(3) }
-    Shortcut { sequence: "5"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.setEffect(4) }
-    Shortcut { sequence: "6"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.setEffect(5) }
-    Shortcut { sequence: "7"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.setEffect(6) }
-    Shortcut { sequence: "8"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.setEffect(7) }
+    Shortcut { sequence: "3"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.setEffect(0) }
+    Shortcut { sequence: "4"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.setEffect(2) }
+    Shortcut { sequence: "5"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.setEffect(3) }
+    Shortcut { sequence: "6"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.setEffect(9) }
+    Shortcut { sequence: "7"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.setEffect(10) }
+    Shortcut { sequence: "8"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.setEffect(11) }
+    Shortcut { sequence: "9"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.setEffect(12) }
     Shortcut {
         sequence: "?"
         enabled: !win.typing && !diagDialog.opened
@@ -182,7 +243,7 @@ ApplicationWindow {
                         Layout.preferredWidth: 12
                         Layout.preferredHeight: 12
                         radius: 6
-                        color: backend.lightsOn ? (backend.themeSync ? theme.accent : backend.primaryColor) : win.mutedColor
+                        color: backend.lightsOn ? (backend.useThemeColors ? theme.accent : backend.primaryColor) : win.mutedColor
                     }
 
                     Label {
@@ -210,6 +271,25 @@ ApplicationWindow {
                                   : qsTr("%1 · %2 LEDs")
                                         .arg(qsTr("%Ln devices ready", "", backend.deviceCount))
                                         .arg(win.formatNumber(backend.totalLeds))
+                        }
+                    }
+
+                    Rectangle {
+                        visible: backend.daemonConnected
+                        Layout.preferredHeight: 26
+                        Layout.preferredWidth: daemonLabel.implicitWidth + 16
+                        radius: Math.min(4, theme.radius)
+                        color: Qt.alpha(theme.colors.green, 0.14)
+                        border.color: theme.colors.green
+                        border.width: 1
+
+                        Label {
+                            id: daemonLabel
+                            anchors.centerIn: parent
+                            font.pixelSize: 11
+                            font.weight: Font.Medium
+                            color: theme.colors.green
+                            text: qsTr("Background Sync")
                         }
                     }
 
@@ -244,9 +324,9 @@ ApplicationWindow {
                     Button {
                         id: themeSyncButton
                         objectName: "themeSyncButton"
-                        highlighted: backend.themeSync
+                        highlighted: backend.themeSymphony || backend.themeSync
                         Material.roundedScale: theme.radius
-                        onClicked: backend.enableThemeSync()
+                        onClicked: backend.enableThemeSymphony()
                         contentItem: Label {
                             text: qsTr("Match Theme")
                             horizontalAlignment: Text.AlignHCenter
@@ -259,7 +339,7 @@ ApplicationWindow {
                     Button {
                         id: powerButton
                         objectName: "powerButton"
-                        highlighted: backend.lightsOn && !backend.themeSync
+                        highlighted: backend.lightsOn && !backend.themeSync && !backend.themeSymphony
                         Material.roundedScale: theme.radius
                         onClicked: backend.toggleLights()
                         contentItem: Label {
@@ -312,7 +392,7 @@ ApplicationWindow {
 
                 // Left sidebar: All Devices + auto-discovered controllers + diagnostics.
                 Rectangle {
-                    Layout.preferredWidth: 295
+                    Layout.preferredWidth: 305
                     Layout.fillHeight: true
                     color: win.surfaceColor
 
@@ -321,7 +401,7 @@ ApplicationWindow {
                         anchors.margins: 10
                         spacing: 6
 
-                        // All Devices (Synced) pinned row
+                        // All Devices pinned row
                         Rectangle {
                             id: allDevicesRow
                             objectName: "allDevicesRow"
@@ -440,9 +520,9 @@ ApplicationWindow {
 
                                             Label {
                                                 Layout.fillWidth: true
-                                                text: qsTr("%1 · %2 LEDs")
+                                                text: qsTr("%1 · %2")
                                                       .arg(win.categoryLabel(modelData.category))
-                                                      .arg(win.formatNumber(modelData.totalLeds))
+                                                      .arg(win.effectTitleByKey(modelData.effectiveEffectKey))
                                                 font.pixelSize: 11
                                                 color: win.mutedColor
                                                 elide: Text.ElideRight
@@ -548,12 +628,12 @@ ApplicationWindow {
                     Layout.fillHeight: true
                     currentIndex: backend.selectedDeviceIndex === 0 ? 0 : 1
 
-                    // Page 0: Global Synchronized Lighting & Effects
+                    // Page 0: Global Synchronized Lighting & Effects Studio
                     Item {
                         Flickable {
                             anchors.fill: parent
                             contentWidth: width
-                            contentHeight: globalCol.implicitHeight + 48
+                            contentHeight: globalCol.implicitHeight + 36
                             clip: true
                             boundsBehavior: Flickable.StopAtBounds
 
@@ -565,15 +645,25 @@ ApplicationWindow {
                                 anchors.margins: 18
                                 spacing: 12
 
-                                // Section: Effects
+                                // Section: Lighting Modes & Effects (17 effects)
                                 ColumnLayout {
                                     Layout.fillWidth: true
                                     spacing: 8
 
-                                    Label {
-                                        text: qsTr("Lighting Mode")
-                                        font.pixelSize: 15
-                                        font.weight: Font.DemiBold
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: qsTr("Lighting Mode")
+                                            font.pixelSize: 15
+                                            font.weight: Font.DemiBold
+                                        }
+                                        Label {
+                                            visible: backend.themeSymphony
+                                            text: qsTr("Select any component on the left to customize its effect")
+                                            font.pixelSize: 11
+                                            color: win.mutedColor
+                                        }
                                     }
 
                                     GridLayout {
@@ -588,7 +678,7 @@ ApplicationWindow {
                                                 required property var modelData
                                                 readonly property bool active: backend.activeEffect === modelData.id
                                                 Layout.fillWidth: true
-                                                Layout.preferredHeight: 62
+                                                Layout.preferredHeight: 54
                                                 radius: theme.radius
                                                 color: active ? theme.accent : win.surfaceColor
                                                 border.color: active ? theme.accent : win.borderColor
@@ -596,22 +686,26 @@ ApplicationWindow {
 
                                                 ColumnLayout {
                                                     anchors.fill: parent
-                                                    anchors.margins: 10
-                                                    spacing: 2
+                                                    anchors.leftMargin: 10
+                                                    anchors.rightMargin: 10
+                                                    anchors.topMargin: 7
+                                                    anchors.bottomMargin: 7
+                                                    spacing: 1
 
                                                     RowLayout {
                                                         Layout.fillWidth: true
                                                         Label {
                                                             Layout.fillWidth: true
                                                             text: modelData.title
-                                                            font.pixelSize: 13
+                                                            font.pixelSize: 12
                                                             font.weight: Font.DemiBold
                                                             color: active ? theme.accentForeground : theme.foreground
                                                             elide: Text.ElideRight
                                                         }
                                                         Label {
+                                                            visible: modelData.key !== ""
                                                             text: modelData.key
-                                                            font.pixelSize: 11
+                                                            font.pixelSize: 10
                                                             color: active ? theme.accentForeground : win.mutedColor
                                                             opacity: active ? 0.85 : 0.7
                                                         }
@@ -620,7 +714,7 @@ ApplicationWindow {
                                                     Label {
                                                         Layout.fillWidth: true
                                                         text: modelData.subtitle
-                                                        font.pixelSize: 11
+                                                        font.pixelSize: 10
                                                         color: active ? theme.accentForeground : win.mutedColor
                                                         opacity: active ? 0.9 : 1.0
                                                         elide: Text.ElideRight
@@ -636,7 +730,7 @@ ApplicationWindow {
                                     }
                                 }
 
-                                // Section: Colors & Live Omarchy Palette Swatches
+                                // Section: Colors & Live Omarchy Theme Palette
                                 Rectangle {
                                     Layout.fillWidth: true
                                     Layout.preferredHeight: colorCardCol.implicitHeight + 24
@@ -659,22 +753,62 @@ ApplicationWindow {
 
                                             Label {
                                                 Layout.fillWidth: true
-                                                text: backend.themeSync
+                                                text: backend.useThemeColors
                                                       ? qsTr("Live Omarchy Theme Palette")
-                                                      : qsTr("Colors & Palette")
+                                                      : qsTr("Custom Colors & Palette")
                                                 font.pixelSize: 14
                                                 font.weight: Font.DemiBold
                                             }
 
-                                            Label {
-                                                visible: backend.themeSync
-                                                text: qsTr("Auto-syncing with colors.toml")
-                                                font.pixelSize: 12
-                                                color: theme.accent
+                                            // Global Color Source toggle: Theme Colors vs Custom Colors
+                                            RowLayout {
+                                                spacing: 4
+
+                                                Rectangle {
+                                                    Layout.preferredHeight: 24
+                                                    Layout.preferredWidth: useThemeLbl.implicitWidth + 14
+                                                    radius: Math.min(4, theme.radius)
+                                                    color: backend.useThemeColors ? theme.accent : theme.background
+                                                    border.color: backend.useThemeColors ? theme.accent : win.borderColor
+                                                    border.width: 1
+                                                    Label {
+                                                        id: useThemeLbl
+                                                        anchors.centerIn: parent
+                                                        text: qsTr("Theme Colors")
+                                                        font.pixelSize: 11
+                                                        font.weight: Font.Medium
+                                                        color: backend.useThemeColors ? theme.accentForeground : theme.foreground
+                                                    }
+                                                    MouseArea {
+                                                        anchors.fill: parent
+                                                        onClicked: backend.setUseThemeColors(true)
+                                                    }
+                                                }
+
+                                                Rectangle {
+                                                    Layout.preferredHeight: 24
+                                                    Layout.preferredWidth: useCustomLbl.implicitWidth + 14
+                                                    radius: Math.min(4, theme.radius)
+                                                    color: !backend.useThemeColors ? theme.accent : theme.background
+                                                    border.color: !backend.useThemeColors ? theme.accent : win.borderColor
+                                                    border.width: 1
+                                                    Label {
+                                                        id: useCustomLbl
+                                                        anchors.centerIn: parent
+                                                        text: qsTr("Custom")
+                                                        font.pixelSize: 11
+                                                        font.weight: Font.Medium
+                                                        color: !backend.useThemeColors ? theme.accentForeground : theme.foreground
+                                                    }
+                                                    MouseArea {
+                                                        anchors.fill: parent
+                                                        onClicked: backend.setUseThemeColors(false)
+                                                    }
+                                                }
                                             }
 
                                             RowLayout {
-                                                visible: win.activeEffectInfo.dualColor
+                                                visible: win.activeEffectInfo.dualColor && !backend.useThemeColors
                                                 spacing: 4
 
                                                 Rectangle {
@@ -721,6 +855,39 @@ ApplicationWindow {
                                             }
                                         }
 
+                                        // Active Theme Role summary badges (Primary / Secondary / Tertiary from colors.toml)
+                                        RowLayout {
+                                            visible: backend.useThemeColors
+                                            Layout.fillWidth: true
+                                            spacing: 12
+
+                                            Repeater {
+                                                model: [
+                                                    { label: qsTr("Primary"), hex: backend.themeAccentColor },
+                                                    { label: qsTr("Secondary"), hex: backend.themeSecondaryColor },
+                                                    { label: qsTr("Tertiary"), hex: backend.themeTertiaryColor }
+                                                ]
+                                                delegate: RowLayout {
+                                                    required property var modelData
+                                                    spacing: 6
+                                                    Rectangle {
+                                                        Layout.preferredWidth: 14
+                                                        Layout.preferredHeight: 14
+                                                        radius: 7
+                                                        color: modelData.hex
+                                                        border.color: win.borderColor
+                                                        border.width: 1
+                                                    }
+                                                    Label {
+                                                        text: modelData.label
+                                                        font.pixelSize: 12
+                                                        color: win.mutedColor
+                                                    }
+                                                }
+                                            }
+                                            Item { Layout.fillWidth: true }
+                                        }
+
                                         Flow {
                                             Layout.fillWidth: true
                                             spacing: 8
@@ -730,8 +897,8 @@ ApplicationWindow {
                                                 delegate: Rectangle {
                                                     required property var modelData
                                                     readonly property bool selected: win.activeSwatchHex === modelData.hex
-                                                    width: 34
-                                                    height: 34
+                                                    width: 32
+                                                    height: 32
                                                     radius: Math.min(4, theme.radius)
                                                     color: modelData.hex
                                                     border.color: selected ? theme.foreground : win.borderColor
@@ -740,7 +907,7 @@ ApplicationWindow {
                                                     MouseArea {
                                                         anchors.fill: parent
                                                         onClicked: {
-                                                            if (win.activeEffectInfo.dualColor && win.editingSecondary)
+                                                            if (win.activeEffectInfo.dualColor && win.editingSecondary && !backend.useThemeColors)
                                                                 backend.setSecondaryColor(modelData.hex)
                                                             else
                                                                 backend.setPrimaryColor(modelData.hex)
@@ -760,7 +927,7 @@ ApplicationWindow {
                                                     Layout.preferredWidth: 26
                                                     Layout.preferredHeight: 26
                                                     radius: Math.min(4, theme.radius)
-                                                    color: backend.themeSync ? theme.accent : backend.primaryColor
+                                                    color: backend.useThemeColors ? backend.themeAccentColor : backend.primaryColor
                                                     border.color: win.borderColor
                                                     border.width: 1
                                                 }
@@ -776,7 +943,7 @@ ApplicationWindow {
                                                 Binding {
                                                     target: primaryHexField
                                                     property: "text"
-                                                    value: backend.themeSync ? String(theme.accent).toUpperCase() : backend.primaryColor
+                                                    value: backend.useThemeColors ? backend.themeAccentColor : backend.primaryColor
                                                     when: !primaryHexField.activeFocus
                                                 }
                                             }
@@ -788,7 +955,7 @@ ApplicationWindow {
                                                     Layout.preferredWidth: 26
                                                     Layout.preferredHeight: 26
                                                     radius: Math.min(4, theme.radius)
-                                                    color: backend.secondaryColor
+                                                    color: backend.useThemeColors ? backend.themeSecondaryColor : backend.secondaryColor
                                                     border.color: win.borderColor
                                                     border.width: 1
                                                 }
@@ -804,7 +971,7 @@ ApplicationWindow {
                                                 Binding {
                                                     target: secondaryHexField
                                                     property: "text"
-                                                    value: backend.secondaryColor
+                                                    value: backend.useThemeColors ? backend.themeSecondaryColor : backend.secondaryColor
                                                     when: !secondaryHexField.activeFocus
                                                 }
                                             }
@@ -955,7 +1122,9 @@ ApplicationWindow {
                                                                     radius: 4
                                                                     color: modelData.effect === 0
                                                                            ? win.mutedColor
-                                                                           : (modelData.effect === 1 ? theme.accent : modelData.primaryColor)
+                                                                           : (modelData.effect === 1 || modelData.effect === 8
+                                                                              ? theme.accent
+                                                                              : modelData.primaryColor)
                                                                 }
 
                                                                 Label {
@@ -1001,7 +1170,7 @@ ApplicationWindow {
                         }
                     }
 
-                    // Page 1: Individual Hardware Device Inspector & Zone Sizing
+                    // Page 1: Individual Hardware Device Studio, Effects, Theme Roles & Zone Sizing
                     Item {
                         Flickable {
                             anchors.fill: parent
@@ -1015,8 +1184,8 @@ ApplicationWindow {
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.top: parent.top
-                                anchors.margins: 24
-                                spacing: 18
+                                anchors.margins: 22
+                                spacing: 14
                                 visible: win.selectedDevice !== null
 
                                 // Header
@@ -1027,7 +1196,7 @@ ApplicationWindow {
                                     Label {
                                         Layout.fillWidth: true
                                         text: win.selectedDevice ? win.selectedDevice.name : ""
-                                        font.pixelSize: 22
+                                        font.pixelSize: 21
                                         font.weight: Font.DemiBold
                                         elide: Text.ElideRight
                                     }
@@ -1047,7 +1216,7 @@ ApplicationWindow {
                                     }
                                 }
 
-                                // Hardware Write Error Banner (visible when controller failed last write)
+                                // Hardware Write Error Banner
                                 Rectangle {
                                     objectName: "deviceErrorBanner"
                                     visible: win.selectedDeviceError !== ""
@@ -1074,7 +1243,7 @@ ApplicationWindow {
                                 // Device Power & Sync Card
                                 Rectangle {
                                     Layout.fillWidth: true
-                                    Layout.preferredHeight: devCtrlCol.implicitHeight + 28
+                                    Layout.preferredHeight: devCtrlCol.implicitHeight + 24
                                     radius: theme.radius
                                     color: win.surfaceColor
                                     border.color: win.borderColor
@@ -1086,7 +1255,7 @@ ApplicationWindow {
                                         anchors.right: parent.right
                                         anchors.top: parent.top
                                         anchors.margins: 14
-                                        spacing: 10
+                                        spacing: 8
 
                                         RowLayout {
                                             Layout.fillWidth: true
@@ -1115,7 +1284,11 @@ ApplicationWindow {
                                                 spacing: 2
                                                 Label { text: qsTr("Sync with All Devices"); font.weight: Font.Medium }
                                                 Label {
-                                                    text: qsTr("Follow global effects and Omarchy theme colors")
+                                                    text: (win.selectedDevice && win.selectedDevice.syncWithGlobal && backend.themeSymphony)
+                                                          ? qsTr("Theme Symphony auto-role: %1 (%2)")
+                                                                .arg(win.effectTitleByKey(win.selectedDevice.symphonyEffectKey))
+                                                                .arg(win.roleLabel(win.selectedDevice.symphonyRole))
+                                                          : qsTr("Follow global mode, or turn off to pick a custom effect for this component")
                                                     font.pixelSize: 12
                                                     color: win.mutedColor
                                                     wrapMode: Text.Wrap
@@ -1123,15 +1296,231 @@ ApplicationWindow {
                                                 }
                                             }
                                             Switch {
+                                                objectName: "deviceSyncSwitch"
                                                 checked: win.selectedDevice ? win.selectedDevice.syncWithGlobal : true
                                                 onToggled: if (win.selectedDevice) backend.setDeviceSync(win.selectedDevice.id, checked)
                                             }
                                         }
+                                    }
+                                }
 
+                                // Per-Component Lighting Effect & Color Source Card
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: devEffectCol.implicitHeight + 24
+                                    radius: theme.radius
+                                    color: win.surfaceColor
+                                    border.color: win.borderColor
+                                    border.width: 1
+
+                                    ColumnLayout {
+                                        id: devEffectCol
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.top: parent.top
+                                        anchors.margins: 14
+                                        spacing: 10
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: qsTr("Component Effect & Colors")
+                                                font.pixelSize: 14
+                                                font.weight: Font.DemiBold
+                                            }
+
+                                            Button {
+                                                visible: win.selectedCategoryCount > 1 && win.selectedDevice !== null
+                                                flat: true
+                                                Material.roundedScale: theme.radius
+                                                text: qsTr("Apply to all %1").arg(win.selectedDevice ? win.categoryLabel(win.selectedDevice.category) : "")
+                                                onClicked: if (win.selectedDevice) backend.applyDeviceSettingsToCategory(win.selectedDevice.id)
+                                            }
+                                        }
+
+                                        // Component Effect chips (clicking any chip immediately customizes this device!)
+                                        Flow {
+                                            Layout.fillWidth: true
+                                            spacing: 6
+
+                                            Repeater {
+                                                model: win.deviceEffectCatalog
+                                                delegate: Rectangle {
+                                                    required property var modelData
+                                                    readonly property bool active: win.selectedDevice !== null
+                                                                                   && win.selectedDevice.effectiveEffect === modelData.id
+                                                    width: devEffLbl.implicitWidth + 18
+                                                    height: 30
+                                                    radius: Math.min(4, theme.radius)
+                                                    color: active ? theme.accent : theme.background
+                                                    border.color: active ? theme.accent : win.borderColor
+                                                    border.width: 1
+
+                                                    Label {
+                                                        id: devEffLbl
+                                                        anchors.centerIn: parent
+                                                        text: modelData.title
+                                                        font.pixelSize: 12
+                                                        font.weight: active ? Font.DemiBold : Font.Normal
+                                                        color: active ? theme.accentForeground : theme.foreground
+                                                    }
+
+                                                    MouseArea {
+                                                        anchors.fill: parent
+                                                        onClicked: if (win.selectedDevice) backend.setDeviceEffect(win.selectedDevice.id, modelData.id)
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // Color source: Current Theme (Live) vs Custom Colors
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 8
+
+                                            Label {
+                                                text: qsTr("Color Source")
+                                                font.weight: Font.Medium
+                                            }
+
+                                            Item { Layout.fillWidth: true }
+
+                                            Rectangle {
+                                                readonly property bool isTheme: win.selectedDevice === null || win.selectedDevice.colorSource === "theme"
+                                                Layout.preferredHeight: 26
+                                                Layout.preferredWidth: devThemeSrcLbl.implicitWidth + 16
+                                                radius: Math.min(4, theme.radius)
+                                                color: isTheme ? theme.accent : theme.background
+                                                border.color: isTheme ? theme.accent : win.borderColor
+                                                border.width: 1
+                                                Label {
+                                                    id: devThemeSrcLbl
+                                                    anchors.centerIn: parent
+                                                    text: qsTr("Current Theme")
+                                                    font.pixelSize: 12
+                                                    font.weight: Font.Medium
+                                                    color: parent.isTheme ? theme.accentForeground : theme.foreground
+                                                }
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    onClicked: if (win.selectedDevice) backend.setDeviceColorSource(win.selectedDevice.id, "theme")
+                                                }
+                                            }
+
+                                            Rectangle {
+                                                readonly property bool isCustom: win.selectedDevice !== null && win.selectedDevice.colorSource === "custom"
+                                                Layout.preferredHeight: 26
+                                                Layout.preferredWidth: devCustomSrcLbl.implicitWidth + 16
+                                                radius: Math.min(4, theme.radius)
+                                                color: isCustom ? theme.accent : theme.background
+                                                border.color: isCustom ? theme.accent : win.borderColor
+                                                border.width: 1
+                                                Label {
+                                                    id: devCustomSrcLbl
+                                                    anchors.centerIn: parent
+                                                    text: qsTr("Custom Colors")
+                                                    font.pixelSize: 12
+                                                    font.weight: Font.Medium
+                                                    color: parent.isCustom ? theme.accentForeground : theme.foreground
+                                                }
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    onClicked: if (win.selectedDevice) backend.setDeviceColorSource(win.selectedDevice.id, "custom")
+                                                }
+                                            }
+                                        }
+
+                                        // Theme Roles picker (when Color Source = Current Theme)
+                                        Flow {
+                                            visible: win.selectedDevice !== null && win.selectedDevice.colorSource === "theme"
+                                            Layout.fillWidth: true
+                                            spacing: 8
+
+                                            Repeater {
+                                                model: [
+                                                    { key: "accent",    label: qsTr("Primary"),      hex: backend.themeAccentColor },
+                                                    { key: "secondary", label: qsTr("Secondary"),    hex: backend.themeSecondaryColor },
+                                                    { key: "tertiary",  label: qsTr("Tertiary"),     hex: backend.themeTertiaryColor },
+                                                    { key: "palette",   label: qsTr("Full Palette"), hex: backend.themeAccentColor }
+                                                ]
+                                                delegate: Rectangle {
+                                                    required property var modelData
+                                                    readonly property bool selected: win.selectedDevice !== null
+                                                                                     && win.selectedDevice.effectiveThemeRole === modelData.key
+                                                    width: roleRow.implicitWidth + 18
+                                                    height: 32
+                                                    radius: Math.min(4, theme.radius)
+                                                    color: selected ? win.selectionColor : theme.background
+                                                    border.color: selected ? theme.accent : win.borderColor
+                                                    border.width: selected ? 2 : 1
+
+                                                    RowLayout {
+                                                        id: roleRow
+                                                        anchors.centerIn: parent
+                                                        spacing: 6
+                                                        Rectangle {
+                                                            Layout.preferredWidth: 10
+                                                            Layout.preferredHeight: 10
+                                                            radius: 5
+                                                            color: modelData.hex
+                                                        }
+                                                        Label {
+                                                            text: modelData.label
+                                                            font.pixelSize: 12
+                                                            font.weight: selected ? Font.DemiBold : Font.Normal
+                                                        }
+                                                    }
+
+                                                    MouseArea {
+                                                        anchors.fill: parent
+                                                        onClicked: if (win.selectedDevice) backend.setDeviceThemeRole(win.selectedDevice.id, modelData.key)
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // Custom Colors picker (when Color Source = Custom)
                                         ColumnLayout {
-                                            visible: win.selectedDevice !== null && !win.selectedDevice.syncWithGlobal
+                                            visible: win.selectedDevice !== null && win.selectedDevice.colorSource === "custom"
                                             Layout.fillWidth: true
                                             spacing: 10
+
+                                            RowLayout {
+                                                spacing: 6
+                                                Rectangle {
+                                                    Layout.preferredHeight: 24
+                                                    Layout.preferredWidth: devPriTarget.implicitWidth + 14
+                                                    radius: Math.min(4, theme.radius)
+                                                    color: !win.editingDeviceSecondary ? theme.accent : theme.background
+                                                    border.color: !win.editingDeviceSecondary ? theme.accent : win.borderColor
+                                                    border.width: 1
+                                                    Label {
+                                                        id: devPriTarget
+                                                        anchors.centerIn: parent
+                                                        text: qsTr("Primary")
+                                                        font.pixelSize: 11
+                                                        color: !win.editingDeviceSecondary ? theme.accentForeground : theme.foreground
+                                                    }
+                                                    MouseArea { anchors.fill: parent; onClicked: win.editingDeviceSecondary = false }
+                                                }
+                                                Rectangle {
+                                                    Layout.preferredHeight: 24
+                                                    Layout.preferredWidth: devSecTarget.implicitWidth + 14
+                                                    radius: Math.min(4, theme.radius)
+                                                    color: win.editingDeviceSecondary ? theme.accent : theme.background
+                                                    border.color: win.editingDeviceSecondary ? theme.accent : win.borderColor
+                                                    border.width: 1
+                                                    Label {
+                                                        id: devSecTarget
+                                                        anchors.centerIn: parent
+                                                        text: qsTr("Secondary")
+                                                        font.pixelSize: 11
+                                                        color: win.editingDeviceSecondary ? theme.accentForeground : theme.foreground
+                                                    }
+                                                    MouseArea { anchors.fill: parent; onClicked: win.editingDeviceSecondary = true }
+                                                }
+                                            }
 
                                             Flow {
                                                 Layout.fillWidth: true
@@ -1141,8 +1530,12 @@ ApplicationWindow {
                                                     model: backend.themePaletteSwatches
                                                     delegate: Rectangle {
                                                         required property var modelData
-                                                        readonly property bool selected: win.selectedDevice !== null
-                                                                                         && win.selectedDevice.customColor === modelData.hex
+                                                        readonly property string targetHex: win.selectedDevice
+                                                                                            ? (win.editingDeviceSecondary
+                                                                                               ? win.selectedDevice.customSecondaryColor
+                                                                                               : win.selectedDevice.customColor)
+                                                                                            : ""
+                                                        readonly property bool selected: targetHex === modelData.hex
                                                         width: 28
                                                         height: 28
                                                         radius: Math.min(4, theme.radius)
@@ -1152,7 +1545,14 @@ ApplicationWindow {
 
                                                         MouseArea {
                                                             anchors.fill: parent
-                                                            onClicked: if (win.selectedDevice) backend.setDeviceCustomColor(win.selectedDevice.id, modelData.hex)
+                                                            onClicked: {
+                                                                if (!win.selectedDevice)
+                                                                    return
+                                                                if (win.editingDeviceSecondary)
+                                                                    backend.setDeviceCustomSecondaryColor(win.selectedDevice.id, modelData.hex)
+                                                                else
+                                                                    backend.setDeviceCustomColor(win.selectedDevice.id, modelData.hex)
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -1160,32 +1560,86 @@ ApplicationWindow {
 
                                             RowLayout {
                                                 Layout.fillWidth: true
-                                                spacing: 10
+                                                spacing: 12
 
-                                                Rectangle {
-                                                    Layout.preferredWidth: 26
-                                                    Layout.preferredHeight: 26
-                                                    radius: Math.min(4, theme.radius)
-                                                    color: win.selectedDevice ? win.selectedDevice.customColor : "#FF00FF"
-                                                    border.color: win.borderColor
-                                                    border.width: 1
+                                                RowLayout {
+                                                    spacing: 8
+                                                    Rectangle {
+                                                        Layout.preferredWidth: 26
+                                                        Layout.preferredHeight: 26
+                                                        radius: Math.min(4, theme.radius)
+                                                        color: win.selectedDevice ? win.selectedDevice.customColor : "#FF00FF"
+                                                        border.color: win.borderColor
+                                                        border.width: 1
+                                                    }
+                                                    TextField {
+                                                        id: deviceHexField
+                                                        objectName: "deviceHexField"
+                                                        Layout.preferredWidth: 140
+                                                        placeholderText: qsTr("Device Hex Color")
+                                                        Material.roundedScale: theme.radius
+                                                        onEditingFinished: if (win.selectedDevice) backend.setDeviceCustomColor(win.selectedDevice.id, text)
+                                                        onAccepted: focus = false
+                                                    }
+                                                    Binding {
+                                                        target: deviceHexField
+                                                        property: "text"
+                                                        value: win.selectedDevice ? win.selectedDevice.customColor : ""
+                                                        when: !deviceHexField.activeFocus
+                                                    }
                                                 }
 
-                                                TextField {
-                                                    id: deviceHexField
-                                                    objectName: "deviceHexField"
-                                                    Layout.preferredWidth: 160
-                                                    placeholderText: qsTr("Device Hex Color")
-                                                    Material.roundedScale: theme.radius
-                                                    onEditingFinished: if (win.selectedDevice) backend.setDeviceCustomColor(win.selectedDevice.id, text)
-                                                    onAccepted: focus = false
+                                                RowLayout {
+                                                    spacing: 8
+                                                    Rectangle {
+                                                        Layout.preferredWidth: 26
+                                                        Layout.preferredHeight: 26
+                                                        radius: Math.min(4, theme.radius)
+                                                        color: win.selectedDevice ? win.selectedDevice.customSecondaryColor : "#FFFF00"
+                                                        border.color: win.borderColor
+                                                        border.width: 1
+                                                    }
+                                                    TextField {
+                                                        id: deviceSecHexField
+                                                        objectName: "deviceSecHexField"
+                                                        Layout.preferredWidth: 140
+                                                        placeholderText: qsTr("Secondary Hex")
+                                                        Material.roundedScale: theme.radius
+                                                        onEditingFinished: if (win.selectedDevice) backend.setDeviceCustomSecondaryColor(win.selectedDevice.id, text)
+                                                        onAccepted: focus = false
+                                                    }
+                                                    Binding {
+                                                        target: deviceSecHexField
+                                                        property: "text"
+                                                        value: win.selectedDevice ? win.selectedDevice.customSecondaryColor : ""
+                                                        when: !deviceSecHexField.activeFocus
+                                                    }
                                                 }
-                                                Binding {
-                                                    target: deviceHexField
-                                                    property: "text"
-                                                    value: win.selectedDevice ? win.selectedDevice.customColor : ""
-                                                    when: !deviceHexField.activeFocus
-                                                }
+                                            }
+                                        }
+
+                                        // Per-component animation speed
+                                        RowLayout {
+                                            visible: win.selectedDevice !== null && !win.selectedDevice.syncWithGlobal
+                                            Layout.fillWidth: true
+                                            Label {
+                                                Layout.preferredWidth: 110
+                                                text: qsTr("Speed")
+                                                font.weight: Font.Medium
+                                            }
+                                            Slider {
+                                                Layout.fillWidth: true
+                                                from: 1
+                                                to: 100
+                                                stepSize: 1
+                                                value: win.selectedDevice ? win.selectedDevice.deviceSpeed : 50
+                                                onMoved: if (win.selectedDevice) backend.setDeviceSpeed(win.selectedDevice.id, Math.round(value))
+                                            }
+                                            Label {
+                                                Layout.preferredWidth: 48
+                                                horizontalAlignment: Text.AlignRight
+                                                text: qsTr("%1%").arg(win.formatNumber(win.selectedDevice ? win.selectedDevice.deviceSpeed : 50))
+                                                color: win.mutedColor
                                             }
                                         }
                                     }
@@ -1194,7 +1648,7 @@ ApplicationWindow {
                                 // Auto-configured Zones Card
                                 Rectangle {
                                     Layout.fillWidth: true
-                                    Layout.preferredHeight: zonesCol.implicitHeight + 28
+                                    Layout.preferredHeight: zonesCol.implicitHeight + 24
                                     radius: theme.radius
                                     color: win.surfaceColor
                                     border.color: win.borderColor
@@ -1500,7 +1954,7 @@ ApplicationWindow {
                 Label { text: "T"; font.weight: Font.DemiBold; color: theme.accent }
                 Label { text: qsTr("Sync with Omarchy theme") }
 
-                Label { text: "1 – 8"; font.weight: Font.DemiBold; color: theme.accent }
+                Label { text: "1 – 9"; font.weight: Font.DemiBold; color: theme.accent }
                 Label { text: qsTr("Switch lighting mode") }
 
                 Label { text: "Up / Down"; font.weight: Font.DemiBold; color: theme.accent }
