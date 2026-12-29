@@ -47,10 +47,30 @@ omargb profile "Synthwave"                     # Apply a saved profile
 omargb profile delete "Night"                  # Delete a saved profile
 ```
 
-## Build & Test
+## Build, Install & Background Service
 
 ```bash
 ./bin/build
 ./bin/test -V
 cmake --install build --prefix ~/.local
+
+# Enable the background lighting daemon (~7 MB RAM, live theme sync + animations)
+mkdir -p ~/.config/systemd/user
+cp share/omargb.service ~/.config/systemd/user/omargb.service
+systemctl --user daemon-reload
+systemctl --user enable --now omargb.service
 ```
+
+## Omarchy Top Bar Applet
+
+Copy the included shell plugin into `~/.config/omarchy/plugins/<username>.omargb/` (updating `id` in `manifest.json` and `moduleName` in `BarWidget.qml` to match `<username>.omargb`), then add it to your bar:
+
+```bash
+omarchy plugin validate ~/.config/omarchy/plugins/$(whoami).omargb
+omarchy bar put $(whoami).omargb --section right
+```
+
+- **Left-click**: Open popup card (Theme Symphony, Omarchy Solid, Lights Off/On, quick effects, brightness presets, per-component toggles, Open Studio).
+- **Right-click**: Toggle Lights Off / On.
+- **Scroll wheel**: Adjust brightness in 10% steps.
+- **Middle-click**: Open OmaRGB Studio.

@@ -39,7 +39,7 @@ int main(int argc, char *argv[]) {
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("omargb");
-    app.setApplicationVersion("1.1.0");
+    app.setApplicationVersion("0.1.0-beta");
 
     if (daemonMode) {
         // Keep the background daemon alive without any GUI windows even after worker QEventLoopLockers release.
