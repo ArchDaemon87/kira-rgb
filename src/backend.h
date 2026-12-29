@@ -6,13 +6,15 @@
 
 #include <QElapsedTimer>
 #include <QEventLoopLocker>
-#include <QJsonObject>
+#include <QMap>
 #include <QMutex>
 #include <QObject>
 #include <QString>
 #include <QThread>
 #include <QTimer>
 #include <QVariantList>
+#include <QVariantMap>
+#include <atomic>
 #include <memory>
 #include <vector>
 
@@ -31,6 +33,8 @@ class Backend : public QObject {
     Q_OBJECT
 
     Q_PROPERTY(QVariantList devices READ devices NOTIFY devicesChanged)
+    Q_PROPERTY(QVariantMap previewColors READ previewColors NOTIFY previewColorsChanged)
+    Q_PROPERTY(QVariantMap deviceErrors READ deviceErrors NOTIFY previewColorsChanged)
     Q_PROPERTY(QVariantList diagnostics READ diagnostics NOTIFY diagnosticsChanged)
     Q_PROPERTY(QVariantList profiles READ profiles NOTIFY profilesChanged)
     Q_PROPERTY(QVariantList themePaletteSwatches READ themePaletteSwatches NOTIFY themePaletteChanged)
@@ -50,17 +54,21 @@ class Backend : public QObject {
 
     Q_PROPERTY(bool scanning READ scanning NOTIFY scanningChanged)
     Q_PROPERTY(int scanTimeMs READ scanTimeMs NOTIFY scanningChanged)
-    Q_PROPERTY(QString statusText READ statusText NOTIFY statusTextChanged)
+    Q_PROPERTY(bool hasWriteErrors READ hasWriteErrors NOTIFY previewColorsChanged)
 
 public:
     explicit Backend(Theme *theme = nullptr,
                      std::unique_ptr<HardwareScanner> scanner = nullptr,
                      const QString &configDirOverride = {},
                      bool autoScan = true,
+                     bool headlessMode = false,
+                     bool dryRun = false,
                      QObject *parent = nullptr);
     ~Backend() override;
 
     QVariantList devices() const;
+    QVariantMap previewColors() const { return m_previewColors; }
+    QVariantMap deviceErrors() const { return m_deviceErrors; }
     QVariantList diagnostics() const;
     QVariantList profiles() const;
     QVariantList themePaletteSwatches() const;
@@ -81,15 +89,23 @@ public:
 
     bool scanning() const { return m_scanning; }
     int scanTimeMs() const { return m_scanTimeMs; }
-    QString statusText() const { return m_statusText; }
+    bool hasWriteErrors() const { return !m_deviceErrors.isEmpty(); }
+    double animationPhase() const { return m_animPhase; }
 
     QString configPath() const;
+    void setStaticThemeColors(const RgbColor &accent, const RgbColor &secondary);
+
+    // Finds a detected device ID by exact ID or case-insensitive name substring.
+    QString findDeviceId(const QString &query) const;
 
     // Synchronous scan helper used by headless CLI and unit tests.
     void scanHardwareSync(bool applyImmediately = true);
 
-    // Synchronous frame push used by headless CLI and unit tests.
-    void flushHardwareSync();
+    // Synchronous frame push used by headless CLI and unit tests; returns false if any enabled device failed.
+    bool flushHardwareSync();
+
+    // Flushes any debounced config save immediately.
+    void saveConfigNow();
 
     Q_INVOKABLE void scanHardware();
     Q_INVOKABLE void toggleLights();
@@ -113,13 +129,13 @@ public:
 
 signals:
     void devicesChanged();
+    void previewColorsChanged();
     void diagnosticsChanged();
     void profilesChanged();
     void themePaletteChanged();
     void selectedDeviceIndexChanged();
     void lightingChanged();
     void scanningChanged();
-    void statusTextChanged();
 
 private:
     struct SavedDeviceOverride {
@@ -132,24 +148,38 @@ private:
         QMap<QString, int> zoneSizes;
     };
 
+    struct FrameReport {
+        QVariantMap previewColors;
+        QVariantMap deviceErrors;
+        bool allSucceeded = true;
+    };
+
     void loadConfig();
     void saveConfig() const;
+    void scheduleConfigSave();
     void syncThemeColors();
-    void applySavedOverridesLocked();
-    void applyFrameNowLocked(double timeSec);
+    void applySavedOverridesLocked(const QMap<QString, SavedDeviceOverride> &overrides);
+    FrameReport applyFrameNowLocked(const EffectParams &params,
+                                    const QMap<QString, SavedDeviceOverride> &overrides,
+                                    double phaseCycles);
     void scheduleHardwarePush();
     void updateAnimationTimer();
-    void setStatus(const QString &msg);
+    void advanceAnimationPhase();
     EffectParams currentEffectParams() const;
 
     Theme *m_theme = nullptr;
     std::unique_ptr<HardwareScanner> m_scanner;
     QString m_configDir;
+    bool m_headlessMode = false;
+    bool m_dryRun = false;
 
     mutable QMutex m_hwMutex;
     std::vector<std::unique_ptr<RgbDevice>> m_devices;
     QVector<RgbDeviceInfo> m_deviceSnapshots;
+    QVariantMap m_previewColors;
+    QVariantMap m_deviceErrors;
     QVector<HardwareDiagnostic> m_diagnostics;
+    QVector<HardwareDiagnostic> m_configDiagnostics;
     QMap<QString, SavedDeviceOverride> m_savedOverrides;
     QVector<LightingProfile> m_profiles;
 
@@ -165,14 +195,16 @@ private:
     int m_selectedDeviceIndex = 0; // 0 = All Devices (Synced); 1..N = individual device
     bool m_scanning = false;
     int m_scanTimeMs = 0;
-    QString m_statusText;
 
     QTimer m_animTimer;
     QTimer m_keepAliveTimer;
-    QElapsedTimer m_animClock;
+    QTimer m_saveTimer;
+    QElapsedTimer m_phaseClock;
+    double m_animPhase = 0.0;
 
     QThread m_workerThread;
     QObject *m_worker = nullptr;
     bool m_pushQueued = false;
-    bool m_shuttingDown = false;
+    bool m_pushDirty = false;
+    std::atomic<bool> m_shuttingDown{false};
 };

@@ -3,7 +3,6 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QTextStream>
 
 #include <cerrno>
 #include <fcntl.h>
@@ -20,7 +19,6 @@ QString readTrimmed(const QString &path) {
 }
 
 int parseInterfaceNumber(const QString &hidrawDir) {
-    // Walk up from /sys/class/hidraw/hidrawN/device to find bInterfaceNumber.
     QDir dir(QFileInfo(hidrawDir + "/device").canonicalFilePath());
     for (int depth = 0; depth < 5; ++depth) {
         const QString ifacePath = dir.filePath("bInterfaceNumber");
@@ -51,6 +49,56 @@ QString readUsbSerial(const QString &hidrawDir) {
     return {};
 }
 
+// Parses top-level Usage Page, Usage, and maximum Output Report byte size from a
+// Linux sysfs HID report_descriptor without requiring external HID parser libraries.
+void parseReportDescriptor(const QString &hidrawDir, HidDeviceEntry &entry) {
+    QFile f(hidrawDir + "/device/report_descriptor");
+    if (!f.open(QIODevice::ReadOnly))
+        return;
+    const QByteArray desc = f.readAll();
+    const auto *p = reinterpret_cast<const uint8_t *>(desc.constData());
+    const int n = desc.size();
+
+    uint32_t reportSizeBits = 0;
+    uint32_t reportCount = 0;
+    int maxOutBits = 0;
+    int i = 0;
+    while (i < n) {
+        const uint8_t prefix = p[i++];
+        if (prefix == 0xFE) { // Long item
+            if (i + 1 >= n) break;
+            const uint8_t dataLen = p[i];
+            i += 2 + dataLen;
+            continue;
+        }
+        const uint8_t sizeCode = prefix & 0x03;
+        const int dataLen = (sizeCode == 3) ? 4 : sizeCode;
+        if (i + dataLen > n)
+            break;
+        uint32_t val = 0;
+        for (int b = 0; b < dataLen; ++b)
+            val |= static_cast<uint32_t>(p[i + b]) << (b * 8);
+        i += dataLen;
+
+        const uint8_t tagAndType = prefix & 0xFC;
+        if (tagAndType == 0x04 && entry.usagePage == 0) {         // Global: Usage Page
+            entry.usagePage = static_cast<uint16_t>(val);
+        } else if (tagAndType == 0x08 && entry.usage == 0) {      // Local: Usage
+            entry.usage = static_cast<uint16_t>(val);
+        } else if (tagAndType == 0x74) {                          // Global: Report Size
+            reportSizeBits = val;
+        } else if (tagAndType == 0x94) {                          // Global: Report Count
+            reportCount = val;
+        } else if (tagAndType == 0x90) {                          // Main: Output
+            const int bits = static_cast<int>(reportSizeBits * reportCount);
+            if (bits > maxOutBits)
+                maxOutBits = bits;
+        }
+    }
+    if (maxOutBits > 0)
+        entry.outputReportBytes = (maxOutBits + 7) / 8;
+}
+
 } // namespace
 
 QVector<HidDeviceEntry> enumerateHidDevices() {
@@ -71,7 +119,6 @@ QVector<HidDeviceEntry> enumerateHidDevices() {
         const QStringList lines = uevent.split('\n');
         for (const QString &line : lines) {
             if (line.startsWith("HID_ID=")) {
-                // Format: BBBB:VVVVVVVV:PPPPPPPP (hex)
                 const QStringList parts = line.mid(7).split(':');
                 if (parts.size() == 3) {
                     bool okV = false, okP = false;
@@ -95,6 +142,7 @@ QVector<HidDeviceEntry> enumerateHidDevices() {
         entry.interfaceNumber = parseInterfaceNumber(sysDir);
         if (entry.serial.isEmpty())
             entry.serial = readUsbSerial(sysDir);
+        parseReportDescriptor(sysDir, entry);
 
         const QByteArray cpath = entry.devPath.toLocal8Bit();
         entry.readable = (::access(cpath.constData(), R_OK) == 0);
@@ -166,7 +214,7 @@ int HidDevice::read(uint8_t *buf, size_t maxLen, int timeoutMs) {
     } while (pr < 0 && errno == EINTR);
 
     if (pr <= 0)
-        return pr; // 0 = timeout, -1 = error
+        return pr;
 
     ssize_t n = 0;
     do {
@@ -178,7 +226,8 @@ int HidDevice::read(uint8_t *buf, size_t maxLen, int timeoutMs) {
 void HidDevice::flushInput() {
     if (m_fd < 0)
         return;
-    uint8_t scratch[512];
+    // Large enough to drain 1024-byte reports (e.g. Corsair Commander Core v1.x) without truncation.
+    uint8_t scratch[2048];
     while (read(scratch, sizeof(scratch), 0) > 0) {
         // Drain queued reports.
     }

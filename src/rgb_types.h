@@ -28,12 +28,27 @@ struct RgbColor {
         };
     }
 
-    static RgbColor fromHex(const QString &hex, RgbColor fallback = {0, 0, 0}) {
+    static RgbColor fromHex(const QString &hex, RgbColor fallback = {0, 0, 0}, bool *ok = nullptr) {
         QString s = hex.trimmed();
-        if (!s.startsWith('#') && (s.size() == 6 || s.size() == 3))
-            s.prepend('#');
-        const QColor c(s);
-        return c.isValid() ? fromQColor(c) : fallback;
+        if (s.startsWith('#'))
+            s = s.mid(1);
+        if (s.size() != 6 && s.size() != 3) {
+            if (ok) *ok = false;
+            return fallback;
+        }
+        for (QChar ch : s) {
+            if (!ch.isDigit() && !(ch.toLower() >= 'a' && ch.toLower() <= 'f')) {
+                if (ok) *ok = false;
+                return fallback;
+            }
+        }
+        const QColor c('#' + s);
+        if (!c.isValid()) {
+            if (ok) *ok = false;
+            return fallback;
+        }
+        if (ok) *ok = true;
+        return fromQColor(c);
     }
 
     RgbColor scaled(int brightnessPercent) const {
@@ -96,6 +111,8 @@ struct RgbDeviceInfo {
     bool syncWithGlobal = true;
     RgbColor customColor{255, 0, 255};
     RgbColor previewColor{0, 0, 0};
+    bool writeOk = true;
+    QString lastError;
 
     int totalLeds() const {
         int total = 0;
@@ -143,14 +160,14 @@ inline EffectId effectIdFromString(const QString &name, bool *ok = nullptr) {
         if (ok) *ok = true;
         return id;
     };
-    if (s == "off" || s == "black")                return match(EffectId::Off);
-    if (s == "theme" || s == "themesync")          return match(EffectId::ThemeSync);
+    if (s == "off" || s == "black")                     return match(EffectId::Off);
+    if (s == "theme" || s == "themesync")               return match(EffectId::ThemeSync);
     if (s == "static" || s == "solid" || s == "direct") return match(EffectId::Static);
-    if (s == "breathing" || s == "breathe")        return match(EffectId::Breathing);
+    if (s == "breathing" || s == "breathe")             return match(EffectId::Breathing);
     if (s == "rainbow" || s == "rainbowwave" || s == "wave") return match(EffectId::RainbowWave);
     if (s == "spectrum" || s == "spectrumcycle" || s == "cycle") return match(EffectId::SpectrumCycle);
-    if (s == "shift" || s == "colorshift")         return match(EffectId::ColorShift);
-    if (s == "runway" || s == "chase")             return match(EffectId::Runway);
+    if (s == "shift" || s == "colorshift")              return match(EffectId::ColorShift);
+    if (s == "runway" || s == "chase")                  return match(EffectId::Runway);
     if (ok) *ok = false;
     return EffectId::Static;
 }

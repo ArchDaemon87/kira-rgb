@@ -34,10 +34,12 @@ bool SysfsMulticolorLedDevice::applyColors(const QVector<RgbColor> &colors) {
     const RgbColor c = colors.isEmpty() ? RgbColor{0, 0, 0} : colors.first();
     const uint8_t rgb[3] = {c.r, c.g, c.b};
 
+    // Scale 0..255 channel values to the sysfs LED's max_brightness so kernels never reject with EINVAL.
     QStringList parts;
     for (int idx : m_channelMap) {
-        const uint8_t val = (idx >= 0 && idx < 3) ? rgb[idx] : 0;
-        parts.append(QString::number(val));
+        const int raw = (idx >= 0 && idx < 3) ? rgb[idx] : 0;
+        const int scaled = (raw * m_maxBrightness + 127) / 255;
+        parts.append(QString::number(scaled));
     }
 
     const bool okIntensity = writeText(m_sysfsDir + "/multi_intensity", (parts.join(' ') + "\n").toUtf8());
@@ -69,8 +71,9 @@ void scanSysfsLedDevices(std::vector<std::unique_ptr<RgbDevice>> &devices,
         if (channelMap.isEmpty())
             continue;
 
-        const QByteArray cpath = (dirPath + "/multi_intensity").toLocal8Bit();
-        if (::access(cpath.constData(), W_OK) != 0) {
+        const QByteArray intensityPath = (dirPath + "/multi_intensity").toLocal8Bit();
+        const QByteArray brightPath = (dirPath + "/brightness").toLocal8Bit();
+        if (::access(intensityPath.constData(), W_OK) != 0 || ::access(brightPath.constData(), W_OK) != 0) {
             diagnostics.append({
                 QStringLiteral("info"),
                 name,

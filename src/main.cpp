@@ -7,6 +7,7 @@
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QUrl>
 
@@ -40,8 +41,17 @@ int main(int argc, char *argv[]) {
     Translator translator;
     app.installTranslator(&translator);
 
+    // During offscreen screenshot captures, isolate config and avoid mutating physical hardware.
+    const QString screenshotPath = qEnvironmentVariable("OMARCHY_LOOK_SCREENSHOT");
+    const bool isScreenshotMode = !screenshotPath.isEmpty();
+    QTemporaryDir screenshotCfgDir;
+
     Theme theme;
-    Backend backend(&theme);
+    Backend backend(&theme, nullptr,
+                    isScreenshotMode ? screenshotCfgDir.path() : QString(),
+                    true,
+                    false,
+                    isScreenshotMode);
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
@@ -56,7 +66,7 @@ int main(int argc, char *argv[]) {
     // the window without a display: size it to OMARCHY_LOOK_SIZE when given,
     // press the keys in OMARCHY_LOOK_KEYS through the window's Shortcuts,
     // save it once it has settled, and quit.
-    if (const QString shot = qEnvironmentVariable("OMARCHY_LOOK_SCREENSHOT"); !shot.isEmpty()) {
+    if (isScreenshotMode) {
         const QStringList size = qEnvironmentVariable("OMARCHY_LOOK_SIZE").split('x');
         if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst()); window && size.size() == 2)
             window->resize(size[0].toInt(), size[1].toInt());
@@ -74,9 +84,9 @@ int main(int argc, char *argv[]) {
             });
         }
         const int delay = qEnvironmentVariableIsSet("OMARCHY_LOOK_DELAY_MS") ? qEnvironmentVariableIntValue("OMARCHY_LOOK_DELAY_MS") : 1500;
-        QTimer::singleShot(800 + keys.size() * 300 + delay, &app, [&engine, shot] {
+        QTimer::singleShot(800 + keys.size() * 300 + delay, &app, [&engine, screenshotPath] {
             if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst()))
-                window->grabWindow().save(shot);
+                window->grabWindow().save(screenshotPath);
             QCoreApplication::quit();
         });
     }

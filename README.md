@@ -6,10 +6,10 @@ OmaRGB replaces legacy multi-platform RGB bloat with a fast, single-binary Qt Qu
 
 ## Features
 
-- **Zero-config hardware auto-discovery**: Native Linux C++ drivers for ASUS Aura USB motherboards (auto-sizing 3-pin ARGB headers to 120 LEDs so case strips work immediately), Lian Li UNI Hub SL/AL/SL-Infinity/SL V2 (with full 194-byte `SendColor` frames and proper Static/Off sync), Corsair Commander Core / Core XT / ST (auto-querying connected pump and fan ports), Corsair Vengeance RGB Pro DDR4 SMBus modules, ASUS/ENE SMBus GPUs, and Linux `/sys/class/leds` multicolor LEDs.
+- **Zero-config hardware auto-discovery**: Native Linux C++ drivers for ASUS Aura USB motherboards (auto-sizing 3-pin ARGB headers to 120 LEDs so case strips work immediately), Lian Li UNI Hub SL v1.8 (with full 194-byte `SendColor` frames and proper Static/Off sync), Corsair Commander Core / Core XT / ST (auto-querying connected pump and fan ports), Corsair Vengeance RGB Pro / Dominator Platinum SMBus DRAM modules, ASUS/ENE SMBus GPUs, and Linux `/sys/class/leds` multicolor LEDs.
 - **Built-in Effects & Live Omarchy Theme Sync**: Lights Off, live Omarchy Theme Sync (`colors.toml`), Static, Breathing, Rainbow Wave, Spectrum Cycle, Color Shift, and Runway — all scaled and synchronized in software.
 - **Per-device control & zone sizing**: Toggle individual controllers off, assign independent colors, or adjust resizable ARGB header and fan channel LED counts directly from the device inspector.
-- **Actionable hardware diagnostics**: Clearly reports missing `/dev/hidraw*` or `/dev/i2c-*` permissions, competing daemons, and unsupported firmware instead of silently doing less.
+- **Actionable hardware diagnostics**: Clearly reports missing `/dev/hidraw*` or `/dev/i2c-*` permissions, competing daemons, hardware write errors, and unsupported firmware instead of silently doing less.
 - **Headless CLI**: Drive OmaRGB from Hyprland keybinds, scripts, or agents with `--json` output.
 
 ## Keyboard Shortcuts
@@ -24,6 +24,7 @@ OmaRGB replaces legacy multi-platform RGB bloat with a fast, single-binary Qt Qu
 | `S` | Save current lighting profile |
 | `D` | Open hardware diagnostics |
 | `?` | Show or hide the shortcuts overlay |
+| `Escape` | Leave a text field / close dialogs |
 | `Q` | Quit |
 
 ## Command Line
@@ -31,11 +32,18 @@ OmaRGB replaces legacy multi-platform RGB bloat with a fast, single-binary Qt Qu
 ```bash
 omargb open                                    # Open the GUI
 omargb scan --json                             # Scan hardware and print JSON inventory
+omargb status --json                           # Show current state and hardware status
 omargb off                                     # Turn all RGB lighting off
+omargb toggle                                  # Toggle Lights Off / On
+omargb restore                                 # Re-apply saved lighting state to hardware
 omargb theme                                   # Sync all RGB lighting to current Omarchy theme
 omargb color #FF00FF --brightness 80           # Solid color across all synced devices
+omargb color #00FFFF --device "Lian Li"        # Set a single device's independent color
 omargb effect runway --color #FF00FF --color2 #FFFF00
+omargb profile list --json                     # List saved profiles
+omargb profile save "Night"                    # Save current settings as a profile
 omargb profile "Synthwave"                     # Apply a saved profile
+omargb profile delete "Night"                  # Delete a saved profile
 ```
 
 ## Build & Test

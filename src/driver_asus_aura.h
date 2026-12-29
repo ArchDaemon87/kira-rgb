@@ -9,7 +9,7 @@
 
 class AsusAuraMainboardDevice : public RgbDevice {
 public:
-    AsusAuraMainboardDevice(HidDevice hid, RgbDeviceInfo info, int argbHeaderCount);
+    AsusAuraMainboardDevice(HidDevice hid, RgbDeviceInfo info, bool hasFixedZone, int argbHeaderCount);
     ~AsusAuraMainboardDevice() override = default;
 
     RgbDeviceInfo &info() override { return m_info; }
@@ -23,6 +23,7 @@ private:
 
     HidDevice m_hid;
     RgbDeviceInfo m_info;
+    bool m_hasFixedZone = true;
     int m_argbHeaderCount = 0;
     bool m_directEnabled = false;
 };

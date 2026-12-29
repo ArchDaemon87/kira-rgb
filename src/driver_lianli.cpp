@@ -7,36 +7,13 @@
 namespace {
 
 constexpr uint16_t kLianLiVendorId = 0x0CF2;
+constexpr uint16_t kLianLiUniHubSlPid = 0xA100;
 constexpr uint8_t kReportId = 0xE0;
 constexpr int kChannelCount = 4;
 constexpr int kMaxFansPerChannel = 4;
 constexpr int kLedsPerFan = 16;
 constexpr int kColorPacketBytes = 2 + (kMaxFansPerChannel * kLedsPerFan * 3); // 194 (0xC2)
 constexpr int kCmdPacketBytes = 11;
-
-struct LianLiProduct {
-    uint16_t pid;
-    const char *name;
-    const char *variant;
-};
-
-constexpr LianLiProduct kSupportedProducts[] = {
-    {0xA100, "Lian Li UNI Hub - SL", "SL"},
-    {0x7750, "Lian Li UNI Hub - SL", "SL"},
-    {0xA101, "Lian Li UNI Hub - AL", "AL"},
-    {0xA102, "Lian Li UNI Hub - SL Infinity", "SL-Infinity"},
-    {0xA103, "Lian Li UNI Hub - SL V2", "SL V2"},
-    {0xA104, "Lian Li UNI Hub - AL V2", "AL V2"},
-    {0xA105, "Lian Li UNI Hub - SL V2", "SL V2"},
-};
-
-const LianLiProduct *findProduct(uint16_t pid) {
-    for (const auto &p : kSupportedProducts) {
-        if (p.pid == pid)
-            return &p;
-    }
-    return nullptr;
-}
 
 } // namespace
 
@@ -78,7 +55,7 @@ bool LianLiUniHubDevice::sendUnmergedMode() {
 
 bool LianLiUniHubDevice::sendChannelColors(int channel, const QVector<RgbColor> &fanColors) {
     // Full 194-byte packet: [0xE0, 0x30+channel, 4 fans * 16 LEDs * 3 bytes (R, B, G)].
-    // Sending all 194 bytes avoids the 8-byte truncation bug that leaves later fans stale.
+    // Sending all 194 bytes fixes the 8-byte truncation bug that leaves later fans stale.
     uint8_t buf[kColorPacketBytes] {};
     buf[0] = kReportId;
     buf[1] = static_cast<uint8_t>(0x30 + channel);
@@ -117,13 +94,15 @@ bool LianLiUniHubDevice::applyColors(const QVector<RgbColor> &colors) {
     if (!m_hid.isOpen())
         return false;
 
-    if (!m_channelsConfigured)
-        configureChannels();
+    if (!m_channelsConfigured && !configureChannels())
+        return false;
 
     int cursor = 0;
     bool ok = true;
     for (int ch = 0; ch < m_info.zones.size() && ch < kChannelCount; ++ch) {
         const int count = m_info.zones[ch].ledCount;
+        if (count <= 0)
+            continue;
         QVector<RgbColor> fanColors;
         fanColors.reserve(count);
         for (int i = 0; i < count; ++i) {
@@ -136,7 +115,7 @@ bool LianLiUniHubDevice::applyColors(const QVector<RgbColor> &colors) {
             ok = false;
     }
 
-    if (!colors.isEmpty())
+    if (ok && !colors.isEmpty())
         m_info.previewColor = colors.first();
     return ok;
 }
@@ -154,17 +133,27 @@ void scanLianLiDevices(const QVector<HidDeviceEntry> &hidEntries,
     for (const auto &entry : hidEntries) {
         if (entry.vendorId != kLianLiVendorId)
             continue;
-        const auto *prod = findProduct(entry.productId);
-        if (!prod)
+        // Restrict strictly to UNI Hub SL (0xA100); other Lian Li PIDs use distinct packet protocols.
+        if (entry.productId != kLianLiUniHubSlPid) {
+            if (entry.productId == 0x7750 || (entry.productId >= 0xA101 && entry.productId <= 0xA105)) {
+                diagnostics.append({
+                    QStringLiteral("info"),
+                    QStringLiteral("Lian Li UNI Hub (0cf2:%1)").arg(entry.productId, 4, 16, QChar('0')),
+                    QStringLiteral("Detected Lian Li hub variant on %1 that requires a dedicated protocol handler.").arg(entry.devPath),
+                    QStringLiteral("Currently only UNI Hub SL (0cf2:a100) is driven natively."),
+                });
+            }
+            continue;
+        }
+        if (entry.usagePage != 0 && (entry.usagePage != 0xFF72 || entry.usage != 0xA1))
             continue;
 
         if (!entry.readable || !entry.writable) {
             diagnostics.append({
                 QStringLiteral("error"),
-                QString::fromLatin1(prod->name),
+                QStringLiteral("Lian Li UNI Hub - SL"),
                 QStringLiteral("Permission denied on %1").arg(entry.devPath),
-                QStringLiteral("Install udev uaccess rules for 0cf2:%1 and replug or reload udev.")
-                    .arg(entry.productId, 4, 16, QChar('0')),
+                QStringLiteral("Install udev uaccess rules for 0cf2:a100 and replug or reload udev."),
             });
             continue;
         }
@@ -173,7 +162,7 @@ void scanLianLiDevices(const QVector<HidDeviceEntry> &hidEntries,
         if (!hid.open(entry.devPath)) {
             diagnostics.append({
                 QStringLiteral("warning"),
-                QString::fromLatin1(prod->name),
+                QStringLiteral("Lian Li UNI Hub - SL"),
                 QStringLiteral("Could not open %1").arg(entry.devPath),
                 QStringLiteral("Check whether another RGB daemon holds exclusive access."),
             });
@@ -181,18 +170,15 @@ void scanLianLiDevices(const QVector<HidDeviceEntry> &hidEntries,
         }
 
         RgbDeviceInfo info;
-        const QString stableKey = entry.serial.isEmpty()
-            ? QStringLiteral("0cf2:%1").arg(entry.productId, 4, 16, QChar('0'))
-            : entry.serial;
+        const QString stableKey = entry.serial.isEmpty() ? QStringLiteral("0cf2:a100") : entry.serial;
         info.id = QStringLiteral("lianli:%1").arg(stableKey);
-        info.name = QString::fromLatin1(prod->name);
+        info.name = QStringLiteral("Lian Li UNI Hub - SL");
         info.vendor = QStringLiteral("Lian Li");
         info.driver = QStringLiteral("lianli_unihub");
         info.category = DeviceCategory::FanHub;
         info.transport = QStringLiteral("USB HID");
         info.location = entry.devPath;
         info.serial = entry.serial;
-        // Extract firmware version suffix from HID product name if present (e.g. "v1.8").
         if (const int vIdx = entry.name.indexOf("-v"); vIdx >= 0)
             info.firmware = entry.name.mid(vIdx + 1).trimmed();
 

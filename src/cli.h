@@ -1,9 +1,17 @@
 #pragma once
 
-#include <QStringList>
+#include "rgb_driver.h"
 
-// Returns true when argv asks for a headless CLI command (--help, --version, scan, off, theme, color, effect, profile).
+#include <QString>
+#include <QStringList>
+#include <memory>
+
+// Returns true for any invocation that should run headlessly (everything except bare `omargb` or `omargb open`).
 bool isHeadlessCliInvocation(int argc, char *argv[]);
 
-// Executes the headless CLI command after QGuiApplication (offscreen) has been constructed.
-int runCli(const QStringList &args);
+// Executes the headless CLI command. Accepts optional scanner/configDir overrides for unit testing.
+int runCli(const QStringList &args,
+           std::unique_ptr<HardwareScanner> scannerOverride = nullptr,
+           const QString &configDirOverride = {},
+           QString *stdoutCapture = nullptr,
+           QString *stderrCapture = nullptr);

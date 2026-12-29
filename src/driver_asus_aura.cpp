@@ -32,26 +32,48 @@ QString readDmiBoardName() {
 
 } // namespace
 
-AsusAuraMainboardDevice::AsusAuraMainboardDevice(HidDevice hid, RgbDeviceInfo info, int argbHeaderCount)
-    : m_hid(std::move(hid)), m_info(std::move(info)), m_argbHeaderCount(argbHeaderCount) {}
+AsusAuraMainboardDevice::AsusAuraMainboardDevice(HidDevice hid, RgbDeviceInfo info,
+                                                 bool hasFixedZone, int argbHeaderCount)
+    : m_hid(std::move(hid))
+    , m_info(std::move(info))
+    , m_hasFixedZone(hasFixedZone)
+    , m_argbHeaderCount(argbHeaderCount) {}
 
 bool AsusAuraMainboardDevice::enableDirectMode() {
-    auto sendMode = [&](uint8_t channel, uint8_t isArgb) -> bool {
+    // Switch Gen2 Aura controllers into Gen1 direct addressable mode before enabling Direct channels.
+    uint8_t gen1Init[kReportSize] {};
+    gen1Init[0] = kCmdPrefix;
+    gen1Init[1] = 0x52;
+    gen1Init[2] = 0x53;
+    gen1Init[3] = 0x00;
+    gen1Init[4] = 0x01;
+    m_hid.write(gen1Init, sizeof(gen1Init));
+
+    // 0xEC 0x35 layout: [0xEC, 0x35, effect_channel, 0x00, save_flag (0=volatile), mode (0xFF=Direct)].
+    // Channel numbering: Fixed Mainboard = 0x00 (when present), ARGB headers = (hasFixed ? 1 : 0) + idx.
+    auto sendMode = [&](uint8_t effectChannel) -> bool {
         uint8_t buf[kReportSize] {};
         buf[0] = kCmdPrefix;
         buf[1] = 0x35;
-        buf[2] = channel;
+        buf[2] = effectChannel;
         buf[3] = 0x00;
-        buf[4] = isArgb;
+        buf[4] = 0x00; // Volatile (never write to flash on direct updates)
         buf[5] = 0xFF; // Direct software control
         return m_hid.write(buf, sizeof(buf)) > 0;
     };
 
-    bool ok = sendMode(0x00, 0x00); // Fixed motherboard RGB zone
+    bool ok = true;
+    uint8_t nextEffectChannel = 0;
+    if (m_hasFixedZone) {
+        if (!sendMode(nextEffectChannel))
+            ok = false;
+        ++nextEffectChannel;
+    }
     for (int ch = 0; ch < m_argbHeaderCount; ++ch) {
-        if (!sendMode(static_cast<uint8_t>(ch), 0x01))
+        if (!sendMode(static_cast<uint8_t>(nextEffectChannel + ch)))
             ok = false;
     }
+
     m_directEnabled = ok;
     return ok;
 }
@@ -70,7 +92,6 @@ bool AsusAuraMainboardDevice::sendDirectChannel(uint8_t channelId, const RgbColo
         uint8_t buf[kReportSize] {};
         buf[0] = kCmdPrefix;
         buf[1] = 0x40;
-        // High bit (0x80) commits the frame on the final packet for this channel.
         buf[2] = isLast ? static_cast<uint8_t>(ch | 0x80) : ch;
         buf[3] = static_cast<uint8_t>(sent & 0xFF);
         buf[4] = static_cast<uint8_t>(chunk);
@@ -96,11 +117,12 @@ bool AsusAuraMainboardDevice::applyColors(const QVector<RgbColor> &colors) {
     if (!m_hid.isOpen())
         return false;
 
-    if (!m_directEnabled)
-        enableDirectMode();
+    if (!m_directEnabled && !enableDirectMode())
+        return false;
 
     bool ok = true;
     int offset = 0;
+    int argbIdx = 0;
     for (int z = 0; z < m_info.zones.size(); ++z) {
         const int count = m_info.zones[z].ledCount;
         QVector<RgbColor> slice;
@@ -110,8 +132,12 @@ bool AsusAuraMainboardDevice::applyColors(const QVector<RgbColor> &colors) {
         }
         offset += count;
 
-        // Zone 0 is the fixed onboard RGB channel (0x04); subsequent zones are ARGB headers 0, 1, ...
-        const uint8_t hwChannel = (z == 0) ? kDirectFixedChannel : static_cast<uint8_t>(z - 1);
+        uint8_t hwChannel = 0;
+        if (m_hasFixedZone && z == 0) {
+            hwChannel = kDirectFixedChannel;
+        } else {
+            hwChannel = static_cast<uint8_t>(argbIdx++);
+        }
         if (!sendDirectChannel(hwChannel, slice.constData(), slice.size()))
             ok = false;
     }
@@ -126,6 +152,9 @@ void scanAsusAuraDevices(const QVector<HidDeviceEntry> &hidEntries,
                          QVector<HardwareDiagnostic> &diagnostics) {
     for (const auto &entry : hidEntries) {
         if (entry.vendorId != kAsusVendorId || !isSupportedAuraPid(entry.productId))
+            continue;
+        // Aura USB lighting interface uses vendor-defined Usage Page 0xFF72, Usage 0xA1.
+        if (entry.usagePage != 0 && (entry.usagePage != 0xFF72 || entry.usage != 0xA1))
             continue;
 
         if (!entry.readable || !entry.writable) {
@@ -150,21 +179,23 @@ void scanAsusAuraDevices(const QVector<HidDeviceEntry> &hidEntries,
             continue;
         }
 
-        // Query firmware string (0xEC 0x82 -> reply byte 1 == 0x02).
+        // Verify firmware handshake (0xEC 0x82 -> reply byte 1 == 0x02).
         QString firmware;
         hid.flushInput();
         uint8_t fwReq[kReportSize] {};
         fwReq[0] = kCmdPrefix;
         fwReq[1] = 0x82;
-        if (hid.write(fwReq, sizeof(fwReq)) > 0) {
+        if (hid.write(fwReq, sizeof(fwReq)) <= 0)
+            continue;
+        {
             uint8_t resp[kReportSize] {};
             const int n = hid.read(resp, sizeof(resp), 250);
-            if (n >= 18 && resp[1] == 0x02) {
-                firmware = QString::fromLatin1(reinterpret_cast<const char *>(&resp[2]), 16)
-                               .split(QChar('\0'))
-                               .first()
-                               .trimmed();
-            }
+            if (n < 18 || resp[1] != 0x02)
+                continue;
+            firmware = QString::fromLatin1(reinterpret_cast<const char *>(&resp[2]), 16)
+                           .split(QChar('\0'))
+                           .first()
+                           .trimmed();
         }
 
         // Query hardware config table (0xEC 0xB0 -> reply byte 1 == 0x30).
@@ -184,7 +215,7 @@ void scanAsusAuraDevices(const QVector<HidDeviceEntry> &hidEntries,
                 const int hwFixed = resp[31];
                 if (hwArgb >= 0 && hwArgb <= 4)
                     argbHeaders = hwArgb;
-                if (hwFixed > 0 && hwFixed <= 32)
+                if (hwFixed >= 0 && hwFixed <= 32)
                     fixedLeds = hwFixed;
             }
         }
@@ -203,14 +234,17 @@ void scanAsusAuraDevices(const QVector<HidDeviceEntry> &hidEntries,
         info.firmware = firmware;
         info.serial = entry.serial;
 
-        info.zones.append({
-            QStringLiteral("mainboard"),
-            QStringLiteral("Aura Mainboard"),
-            fixedLeds,
-            fixedLeds,
-            fixedLeds,
-            false,
-        });
+        const bool hasFixed = (fixedLeds > 0);
+        if (hasFixed) {
+            info.zones.append({
+                QStringLiteral("mainboard"),
+                QStringLiteral("Aura Mainboard"),
+                fixedLeds,
+                fixedLeds,
+                fixedLeds,
+                false,
+            });
+        }
         // Auto-configure 3-pin 5V ARGB headers to 120 LEDs so case strips and daisy-chained
         // ARGB devices respond out of the box without manual resizing.
         for (int h = 1; h <= argbHeaders; ++h) {
@@ -224,6 +258,7 @@ void scanAsusAuraDevices(const QVector<HidDeviceEntry> &hidEntries,
             });
         }
 
-        devices.push_back(std::make_unique<AsusAuraMainboardDevice>(std::move(hid), std::move(info), argbHeaders));
+        devices.push_back(std::make_unique<AsusAuraMainboardDevice>(
+            std::move(hid), std::move(info), hasFixed, argbHeaders));
     }
 }

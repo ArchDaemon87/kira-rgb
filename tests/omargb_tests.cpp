@@ -1,9 +1,12 @@
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
@@ -11,9 +14,11 @@
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QtTest>
 
 #include "backend.h"
+#include "cli.h"
 #include "effects_engine.h"
 #include "rgb_driver.h"
 #include "theme.h"
@@ -32,6 +37,8 @@ int lines(const QString &path) {
 }
 
 QQuickItem *item(QQuickItem *from, const QString &name) {
+    if (!from)
+        return nullptr;
     for (auto *child : from->childItems()) {
         if (child->objectName() == name)
             return child;
@@ -154,8 +161,29 @@ QMap<QString, bool> translatables(const QString &folder, QStringList *problems) 
 }
 
 struct FakeDeviceLog {
+    mutable QMutex mutex;
     QMap<QString, QVector<RgbColor>> lastFrames;
     QMap<QString, int> applyCounts;
+    QMap<QString, QString> failDeviceErrors;
+    int applyDelayMs = 0;
+
+    QVector<RgbColor> lastFrame(const QString &id) const {
+        QMutexLocker lock(&mutex);
+        return lastFrames.value(id);
+    }
+
+    int applyCount(const QString &id) const {
+        QMutexLocker lock(&mutex);
+        return applyCounts.value(id);
+    }
+
+    void setFailError(const QString &id, const QString &err) {
+        QMutexLocker lock(&mutex);
+        if (err.isEmpty())
+            failDeviceErrors.remove(id);
+        else
+            failDeviceErrors[id] = err;
+    }
 };
 
 class FakeRgbDevice : public RgbDevice {
@@ -167,8 +195,29 @@ public:
     const RgbDeviceInfo &info() const override { return m_info; }
 
     bool applyColors(const QVector<RgbColor> &colors) override {
-        m_log->lastFrames[m_info.id] = colors;
-        m_log->applyCounts[m_info.id] += 1;
+        int delayMs = 0;
+        QString err;
+        {
+            QMutexLocker lock(&m_log->mutex);
+            delayMs = m_log->applyDelayMs;
+            err = m_log->failDeviceErrors.value(m_info.id);
+        }
+        if (delayMs > 0)
+            QThread::msleep(static_cast<unsigned long>(delayMs));
+
+        if (!err.isEmpty()) {
+            m_info.writeOk = false;
+            m_info.lastError = err;
+            return false;
+        }
+
+        m_info.writeOk = true;
+        m_info.lastError.clear();
+        {
+            QMutexLocker lock(&m_log->mutex);
+            m_log->lastFrames[m_info.id] = colors;
+            m_log->applyCounts[m_info.id] += 1;
+        }
         if (!colors.isEmpty())
             m_info.previewColor = colors.first();
         return true;
@@ -258,6 +307,15 @@ private slots:
         const auto themeFrame = renderEffectFrame(4, 0.0, p);
         QCOMPARE(themeFrame[0], (RgbColor{50, 100, 25}));
 
+        // Breathing starts at peak brightness so single-frame previews are never pitch black.
+        p.effect = EffectId::Breathing;
+        p.primary = {200, 100, 50};
+        p.brightness = 100;
+        const auto breatheStart = renderEffectPhase(4, 0.0, p);
+        QCOMPARE(breatheStart[0], (RgbColor{200, 100, 50}));
+        const auto breatheMid = renderEffectPhase(4, 1.0, p);
+        QVERIFY(breatheMid[0].r < 30);
+
         p.effect = EffectId::RainbowWave;
         p.brightness = 100;
         const auto wave = renderEffectFrame(6, 0.0, p);
@@ -270,6 +328,20 @@ private slots:
         const auto runway = renderEffectFrame(10, 0.25, p);
         QCOMPARE(runway.size(), 10);
         QVERIFY(runway[0] != runway[5]);
+    }
+
+    void hexColorParsingValidatesStrictly() {
+        bool ok = false;
+        const RgbColor c = RgbColor::fromHex("#0aF41b", {}, &ok);
+        QVERIFY(ok);
+        QCOMPARE(c, (RgbColor{0x0A, 0xF4, 0x1B}));
+
+        RgbColor::fromHex("#GGGGGG", {}, &ok);
+        QVERIFY(!ok);
+        RgbColor::fromHex("#12345", {}, &ok);
+        QVERIFY(!ok);
+        RgbColor::fromHex("", {}, &ok);
+        QVERIFY(!ok);
     }
 
     void backendScansTurnsOffAndFollowsThemeLive() {
@@ -285,26 +357,90 @@ private slots:
         QCOMPARE(backend.deviceCount(), 2);
         QCOMPARE(backend.totalLeds(), 249 + 16);
         QVERIFY(backend.themeSync());
-        QCOMPARE(log->lastFrames["lianli:6243168001"].size(), 16);
-        QCOMPARE(log->lastFrames["lianli:6243168001"][0], (RgbColor{0x00, 0xAA, 0xFF}));
-        QCOMPARE(log->lastFrames["asus_aura:0b05:18f3"][0], (RgbColor{0x00, 0xAA, 0xFF}));
+        QCOMPARE(log->lastFrame("lianli:6243168001").size(), 16);
+        QCOMPARE(log->lastFrame("lianli:6243168001")[0], (RgbColor{0x00, 0xAA, 0xFF}));
+        QCOMPARE(log->lastFrame("asus_aura:0b05:18f3")[0], (RgbColor{0x00, 0xAA, 0xFF}));
 
         // Lights Off must black out every LED on every controller including Lian Li.
         backend.lightsOff();
-        backend.flushHardwareSync();
+        QVERIFY(backend.flushHardwareSync());
         QVERIFY(!backend.lightsOn());
-        for (const auto &c : log->lastFrames["lianli:6243168001"])
+        for (const auto &c : log->lastFrame("lianli:6243168001"))
             QCOMPARE(c, (RgbColor{0, 0, 0}));
-        for (const auto &c : log->lastFrames["asus_aura:0b05:18f3"])
+        for (const auto &c : log->lastFrame("asus_aura:0b05:18f3"))
             QCOMPARE(c, (RgbColor{0, 0, 0}));
 
         // Toggle restores ThemeSync and live theme changes push automatically.
         backend.toggleLights();
-        backend.flushHardwareSync();
+        QVERIFY(backend.flushHardwareSync());
         QVERIFY(backend.themeSync());
         QVERIFY(write(dir.path() + "/theme/colors.toml", "accent = \"#FF4422\"\nbackground = \"#101218\"\nforeground = \"#ECEFF4\"\n"));
         QTRY_COMPARE(theme.accent(), QColor("#FF4422"));
-        QTRY_COMPARE(log->lastFrames["lianli:6243168001"][0], (RgbColor{0xFF, 0x44, 0x22}));
+        QTRY_COMPARE(log->lastFrame("lianli:6243168001")[0], (RgbColor{0xFF, 0x44, 0x22}));
+    }
+
+    void slowDeviceCoalescesFinalLightsOff() {
+        QTemporaryDir themeDir, cfgDir;
+        Theme theme(themeDir.path());
+        auto log = std::make_shared<FakeDeviceLog>();
+        Backend backend(&theme, std::make_unique<FakeScanner>(log), cfgDir.path(), false);
+        backend.scanHardwareSync();
+
+        // Simulate a slow HID/SMBus controller so the first push is still running when lightsOff() arrives.
+        log->applyDelayMs = 40;
+        backend.setPrimaryColor("#FF0044");
+        QTest::qWait(10);
+        backend.lightsOff();
+
+        // The coalesced dirty flag MUST re-push Lights Off once the in-flight frame finishes.
+        QTRY_VERIFY_WITH_TIMEOUT(!log->lastFrame("lianli:6243168001").isEmpty()
+                                     && log->lastFrame("lianli:6243168001")[0] == (RgbColor{0, 0, 0}),
+                                 2000);
+        QCOMPARE(log->lastFrame("asus_aura:0b05:18f3")[0], (RgbColor{0, 0, 0}));
+    }
+
+    void writeFailureIsTrackedAndSurfaced() {
+        QTemporaryDir themeDir, cfgDir;
+        Theme theme(themeDir.path());
+        auto log = std::make_shared<FakeDeviceLog>();
+        Backend backend(&theme, std::make_unique<FakeScanner>(log), cfgDir.path(), false);
+        backend.scanHardwareSync();
+        QVERIFY(!backend.hasWriteErrors());
+
+        log->setFailError("asus_aura:0b05:18f3", "HID write timeout on /dev/hidraw7");
+        backend.setPrimaryColor("#00FF00");
+        QVERIFY(!backend.flushHardwareSync());
+        QVERIFY(backend.hasWriteErrors());
+        QCOMPARE(backend.deviceErrors().value("asus_aura:0b05:18f3").toString(),
+                 QString("HID write timeout on /dev/hidraw7"));
+        // Preview color of the failed device should not claim it updated to #00FF00.
+        QVERIFY(backend.previewColors().value("asus_aura:0b05:18f3").toString() != "#00FF00");
+        // The healthy controller still succeeded.
+        QCOMPARE(backend.previewColors().value("lianli:6243168001").toString(), QString("#00FF00"));
+
+        // Recovery clears the error state.
+        log->setFailError("asus_aura:0b05:18f3", {});
+        QVERIFY(backend.flushHardwareSync());
+        QVERIFY(!backend.hasWriteErrors());
+        QVERIFY(backend.deviceErrors().isEmpty());
+        QCOMPARE(backend.previewColors().value("asus_aura:0b05:18f3").toString(), QString("#00FF00"));
+    }
+
+    void speedChangePreservesAnimationPhaseContinuity() {
+        QTemporaryDir themeDir, cfgDir;
+        Theme theme(themeDir.path());
+        auto log = std::make_shared<FakeDeviceLog>();
+        Backend backend(&theme, std::make_unique<FakeScanner>(log), cfgDir.path(), false);
+        backend.scanHardwareSync();
+
+        backend.setEffect(static_cast<int>(EffectId::RainbowWave));
+        QTest::qWait(80);
+        const double before = backend.animationPhase();
+        backend.setSpeed(100);
+        const double after = backend.animationPhase();
+        // Phase should advance smoothly rather than jumping wildly backward or by multiple cycles.
+        QVERIFY(after >= before);
+        QVERIFY(after - before < 0.25);
     }
 
     void backendPersistsZonesDevicesAndProfiles() {
@@ -319,9 +455,9 @@ private slots:
             backend.setDeviceCustomColor("lianli:6243168001", "#00FF88");
             backend.setPrimaryColor("#AA00FF");
             QVERIFY(backend.saveProfile("Midnight"));
-            backend.flushHardwareSync();
-            QCOMPARE(log->lastFrames["asus_aura:0b05:18f3"].size(), 9 + 60 + 120);
-            QCOMPARE(log->lastFrames["lianli:6243168001"][0], (RgbColor{0x00, 0xFF, 0x88}));
+            QVERIFY(backend.flushHardwareSync());
+            QCOMPARE(log->lastFrame("asus_aura:0b05:18f3").size(), 9 + 60 + 120);
+            QCOMPARE(log->lastFrame("lianli:6243168001")[0], (RgbColor{0x00, 0xFF, 0x88}));
         }
 
         // Reload from config.json and verify zone size, device override, and profile persisted.
@@ -329,9 +465,134 @@ private slots:
         Backend reloaded(&theme, std::make_unique<FakeScanner>(log2), cfgDir.path(), false);
         reloaded.scanHardwareSync();
         QCOMPARE(reloaded.totalLeds(), (9 + 60 + 120) + 16);
-        QCOMPARE(log2->lastFrames["lianli:6243168001"][0], (RgbColor{0x00, 0xFF, 0x88}));
+        QCOMPARE(log2->lastFrame("lianli:6243168001")[0], (RgbColor{0x00, 0xFF, 0x88}));
         QVERIFY(reloaded.applyProfile("Midnight"));
         QVERIFY(reloaded.deleteProfile("Midnight"));
+    }
+
+    void configEdgeCasesCorruptJsonAndEmptyProfiles() {
+        QTemporaryDir themeDir, cfgDir;
+        Theme theme(themeDir.path());
+
+        // Corrupt JSON surfaces a warning diagnostic instead of silent loss.
+        QVERIFY(write(cfgDir.path() + "/config.json", "{ not valid json"));
+        {
+            auto log = std::make_shared<FakeDeviceLog>();
+            Backend backend(&theme, std::make_unique<FakeScanner>(log, false), cfgDir.path(), false);
+            backend.scanHardwareSync();
+            bool foundConfigWarning = false;
+            for (const auto &v : backend.diagnostics()) {
+                const auto map = v.toMap();
+                if (map.value("severity").toString() == "warning"
+                    && map.value("source").toString().contains("Configuration")) {
+                    foundConfigWarning = true;
+                }
+            }
+            QVERIFY(foundConfigWarning);
+        }
+
+        // Deleting all profiles persists an explicit empty array and does not resurrect defaults.
+        QTemporaryDir cfgDir2;
+        {
+            auto log = std::make_shared<FakeDeviceLog>();
+            Backend backend(&theme, std::make_unique<FakeScanner>(log, false), cfgDir2.path(), false);
+            const auto initial = backend.profiles();
+            QVERIFY(!initial.isEmpty());
+            for (const auto &v : initial)
+                QVERIFY(backend.deleteProfile(v.toMap().value("name").toString()));
+            QVERIFY(backend.profiles().isEmpty());
+            backend.saveConfigNow();
+        }
+        {
+            auto log = std::make_shared<FakeDeviceLog>();
+            Backend reloaded(&theme, std::make_unique<FakeScanner>(log, false), cfgDir2.path(), false);
+            QVERIFY(reloaded.profiles().isEmpty());
+        }
+    }
+
+    void cliHeadlessCommandsAndValidation() {
+        char prog[] = "omargb";
+        char openArg[] = "open";
+        char scanArg[] = "scan";
+        char helpArg[] = "--help";
+        char unknownArg[] = "wat";
+
+        char *guiBare[] = {prog};
+        char *guiOpen[] = {prog, openArg};
+        char *cliScan[] = {prog, scanArg};
+        char *cliHelp[] = {prog, helpArg};
+        char *cliUnknown[] = {prog, unknownArg};
+
+        QVERIFY(!isHeadlessCliInvocation(1, guiBare));
+        QVERIFY(!isHeadlessCliInvocation(2, guiOpen));
+        QVERIFY(isHeadlessCliInvocation(2, cliScan));
+        QVERIFY(isHeadlessCliInvocation(2, cliHelp));
+        QVERIFY(isHeadlessCliInvocation(2, cliUnknown));
+
+        QTemporaryDir cfgDir;
+        auto log = std::make_shared<FakeDeviceLog>();
+        QString out, err;
+
+        // scan --json
+        QCOMPARE(runCli({"omargb", "scan", "--json"}, std::make_unique<FakeScanner>(log), cfgDir.path(), &out, &err), 0);
+        const auto scanDoc = QJsonDocument::fromJson(out.toUtf8()).object();
+        QCOMPARE(scanDoc.value("devices").toArray().size(), 2);
+        QCOMPARE(scanDoc.value("totalLeds").toInt(), 265);
+
+        // color with --flag=value syntax
+        QCOMPARE(runCli({"omargb", "color", "#00FF88", "--brightness=80", "--json"},
+                        std::make_unique<FakeScanner>(log), cfgDir.path(), &out, &err),
+                 0);
+        const auto colorDoc = QJsonDocument::fromJson(out.toUtf8()).object();
+        QCOMPARE(colorDoc.value("primaryColor").toString(), QString("#00FF88"));
+        QCOMPARE(colorDoc.value("brightness").toInt(), 80);
+
+        // per-device target
+        QCOMPARE(runCli({"omargb", "color", "#112233", "--device", "Lian Li", "--json"},
+                        std::make_unique<FakeScanner>(log), cfgDir.path(), &out, &err),
+                 0);
+        QCOMPARE(log->lastFrame("lianli:6243168001")[0], (RgbColor{0x0D, 0x1B, 0x28})); // 80% brightness of #112233
+
+        // profile save / list / delete
+        QCOMPARE(runCli({"omargb", "profile", "save", "Night", "--json"},
+                        std::make_unique<FakeScanner>(log), cfgDir.path(), &out, &err),
+                 0);
+        QCOMPARE(runCli({"omargb", "profile", "list", "--json"},
+                        std::make_unique<FakeScanner>(log), cfgDir.path(), &out, &err),
+                 0);
+        QVERIFY(out.contains("Night"));
+        QCOMPARE(runCli({"omargb", "profile", "delete", "Night", "--json"},
+                        std::make_unique<FakeScanner>(log), cfgDir.path(), &out, &err),
+                 0);
+
+        // Invalid hex must fail BEFORE mutating config.json.
+        QFile cfgFile(cfgDir.path() + "/config.json");
+        QVERIFY(cfgFile.open(QIODevice::ReadOnly));
+        const QByteArray beforeCfg = cfgFile.readAll();
+        cfgFile.close();
+
+        QCOMPARE(runCli({"omargb", "color", "#GGGGGG"},
+                        std::make_unique<FakeScanner>(log), cfgDir.path(), &out, &err),
+                 1);
+        QVERIFY(!err.isEmpty());
+        QVERIFY(cfgFile.open(QIODevice::ReadOnly));
+        QCOMPARE(cfgFile.readAll(), beforeCfg);
+        cfgFile.close();
+
+        // Out-of-range brightness and unknown command fail cleanly.
+        QCOMPARE(runCli({"omargb", "off", "--brightness", "999"},
+                        std::make_unique<FakeScanner>(log), cfgDir.path(), &out, &err),
+                 1);
+        QCOMPARE(runCli({"omargb", "unknowncmd"},
+                        std::make_unique<FakeScanner>(log), cfgDir.path(), &out, &err),
+                 1);
+
+        // Hardware write failure exits non-zero.
+        log->setFailError("asus_aura:0b05:18f3", "I2C write failed");
+        QCOMPARE(runCli({"omargb", "off", "--json"},
+                        std::make_unique<FakeScanner>(log), cfgDir.path(), &out, &err),
+                 1);
+        QVERIFY(!err.isEmpty());
     }
 
     void themeFallsBack() {
@@ -522,6 +783,7 @@ private slots:
             for (const auto &error : errors)
                 warnings << error.toString();
         });
+        connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
         engine.rootContext()->setContextProperty("translator", &translator);
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
@@ -546,28 +808,87 @@ private slots:
         QCOMPARE(themeBtn->property("contentItem").value<QQuickItem *>()->property("color").value<QColor>(),
                  theme.accentForeground());
 
-        // Down / Up navigates devices.
+        // primaryHexField stays reactive after editing and reverts invalid input on blur.
+        auto *primaryField = item(window->contentItem(), "primaryHexField");
+        QVERIFY(primaryField);
+        primaryField->forceActiveFocus();
+        primaryField->setProperty("text", "#12AB34");
+        QTest::keyClick(window, Qt::Key_Return);
+        QCOMPARE(backend.primaryColor(), QString("#12AB34"));
+        // Now change from backend (as a swatch click would) and ensure text updates declaratively.
+        backend.setPrimaryColor("#445566");
+        QCOMPARE(primaryField->property("text").toString(), QString("#445566"));
+        // Invalid input reverts when focus leaves.
+        primaryField->forceActiveFocus();
+        primaryField->setProperty("text", "#ZZZZZZ");
+        QTest::keyClick(window, Qt::Key_Return);
+        QCOMPARE(backend.primaryColor(), QString("#445566"));
+        QCOMPARE(primaryField->property("text").toString(), QString("#445566"));
+
+        // Down selects device 1 (ASUS motherboard); typing digits in its SpinBox must NOT trigger 1..8 shortcuts.
         QCOMPARE(backend.selectedDeviceIndex(), 0);
         QTest::keyClick(window, Qt::Key_Down);
         QCOMPARE(backend.selectedDeviceIndex(), 1);
+        auto *spinBox = item(window->contentItem(), "zoneSpinBox_1");
+        QVERIFY(spinBox);
+        auto *spinInput = spinBox->property("contentItem").value<QQuickItem *>();
+        QVERIFY(spinInput);
+        spinInput->forceActiveFocus();
+        QVERIFY(window->property("typing").toBool());
+        const int effectBefore = backend.activeEffect();
+        QTest::keyClick(window, Qt::Key_1);
+        QCOMPARE(backend.activeEffect(), effectBefore);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QVERIFY(!window->property("typing").toBool());
+
+        // Up navigates back to All Devices.
         QTest::keyClick(window, Qt::Key_Up);
         QCOMPARE(backend.selectedDeviceIndex(), 0);
 
-        // Help overlay opens on ? and closes on Escape.
+        // Save profile dialog (S): empty name disables Save button, valid name saves profile.
+        auto *profileDlg = window->findChild<QObject *>("profileDialog");
+        QVERIFY(profileDlg);
+        QTest::keyClick(window, Qt::Key_S);
+        QTRY_VERIFY(profileDlg->property("opened").toBool());
+        auto *saveBtn = window->findChild<QObject *>("profileSaveConfirmButton");
+        QVERIFY(saveBtn);
+        QVERIFY(!saveBtn->property("enabled").toBool());
+        auto *nameField = window->findChild<QObject *>("profileNameField");
+        QVERIFY(nameField);
+        nameField->setProperty("text", "Studio");
+        QVERIFY(saveBtn->property("enabled").toBool());
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!profileDlg->property("visible").toBool());
+        bool hasStudio = false;
+        for (const auto &p : backend.profiles())
+            if (p.toMap().value("name").toString() == "Studio")
+                hasStudio = true;
+        QVERIFY(hasStudio);
+
+        // Help overlay opens on ? and closes on Escape; D and ? do not stack on each other.
         auto *help = window->findChild<QObject *>("helpPopup");
-        QVERIFY(help);
+        auto *diag = window->findChild<QObject *>("diagDialog");
+        QVERIFY(help && diag);
         QTest::keyClick(window, '?');
         QTRY_VERIFY(help->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_D);
+        QVERIFY(!diag->property("opened").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!help->property("visible").toBool());
 
-        // Diagnostics dialog opens on D and closes on Escape.
-        auto *diag = window->findChild<QObject *>("diagDialog");
-        QVERIFY(diag);
         QTest::keyClick(window, Qt::Key_D);
         QTRY_VERIFY(diag->property("opened").toBool());
+        QTest::keyClick(window, '?');
+        QVERIFY(!help->property("opened").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!diag->property("visible").toBool());
+
+        // Live language switch retranslates header status without recreating backend.
+        auto *summary = item(window->contentItem(), "summaryLabel");
+        QVERIFY(summary);
+        QVERIFY(summary->property("text").toString().contains("devices ready"));
+        QVERIFY(write(dir.path() + "/language", "da\n"));
+        QTRY_VERIFY(summary->property("text").toString().contains("enheder klar"));
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

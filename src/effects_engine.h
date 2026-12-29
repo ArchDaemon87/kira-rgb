@@ -14,7 +14,14 @@ struct EffectParams {
     int speed = 50;       // 1..100
 };
 
-// Pure deterministic frame renderer shared by the live engine, preview swatches, and unit tests.
+// Maps UI speed (1..100) to animation cycles per second (~0.12..1.60 Hz).
+double effectSpeedRate(int speed);
+
+// Pure deterministic frame renderer taking accumulated animation phase (in cycles).
+// Using integrated phase prevents visual jumps when the user drags the Speed slider.
+QVector<RgbColor> renderEffectPhase(int ledCount, double phaseCycles, const EffectParams &params);
+
+// Convenience helper converting wall-clock seconds at constant params.speed into phaseCycles.
 QVector<RgbColor> renderEffectFrame(int ledCount, double timeSec, const EffectParams &params);
 
 // Converts HSV (h in [0, 1), s in [0, 1], v in [0, 1]) to RgbColor.

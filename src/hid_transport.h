@@ -11,6 +11,9 @@ struct HidDeviceEntry {
     uint16_t vendorId = 0;
     uint16_t productId = 0;
     int interfaceNumber = -1;
+    uint16_t usagePage = 0;
+    uint16_t usage = 0;
+    int outputReportBytes = 0; // Parsed from HID report_descriptor (excluding report ID)
     QString name;
     QString serial;
     bool readable = false;

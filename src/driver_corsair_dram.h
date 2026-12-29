@@ -9,7 +9,7 @@
 
 class CorsairDramDevice : public RgbDevice {
 public:
-    CorsairDramDevice(SmbusPort port, uint8_t address, RgbDeviceInfo info);
+    CorsairDramDevice(SmbusPort port, uint8_t address, uint8_t protocolVersion, bool reverseLeds, RgbDeviceInfo info);
     ~CorsairDramDevice() override = default;
 
     RgbDeviceInfo &info() override { return m_info; }
@@ -18,13 +18,20 @@ public:
     bool applyColors(const QVector<RgbColor> &colors) override;
 
 private:
+    bool sendDirectBlock(const uint8_t *buf, size_t len);
+    bool sendDirectWordFallback(const uint8_t *buf, size_t len);
+    bool sendLegacyCustom(const QVector<RgbColor> &colors);
+    bool waitForReady();
+
     SmbusPort m_port;
     uint8_t m_addr = 0;
+    uint8_t m_protocolVersion = 4;
+    bool m_reverseLeds = false;
+    bool m_legacyModeInitialized = false;
     RgbDeviceInfo m_info;
-    bool m_directInitialized = false;
 };
 
-// Scans Corsair Vengeance RGB Pro / Dominator DDR4 modules over SMBus (0x58-0x5F).
+// Scans Corsair Vengeance RGB Pro / Dominator DDR4 (0x58-0x5F) & DDR5 (0x18-0x1F) over SMBus.
 void scanCorsairDramDevices(const QVector<I2cAdapterEntry> &i2cAdapters,
                             std::vector<std::unique_ptr<RgbDevice>> &devices,
                             QVector<HardwareDiagnostic> &diagnostics);

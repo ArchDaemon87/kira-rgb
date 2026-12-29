@@ -19,18 +19,31 @@ ApplicationWindow {
     Material.foreground: theme.foreground
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
-    readonly property color surfaceColor: theme.colors.lighter_background || (theme.light ? Qt.darker(theme.background, 1.05) : Qt.lighter(theme.background, 1.12))
-    readonly property color borderColor: theme.colors.selection || (theme.light ? "#D0D0D6" : "#2D303E")
-    readonly property color mutedColor: theme.colors.muted || theme.colors.dark_foreground || Qt.alpha(theme.foreground, 0.65)
+    readonly property color surfaceColor: theme.colors.lighter_background
+                                          ? theme.colors.lighter_background
+                                          : (theme.light ? Qt.darker(theme.background, 1.05) : Qt.lighter(theme.background, 1.12))
+    readonly property color selectionColor: theme.light
+                                            ? Qt.darker(theme.background, 1.12)
+                                            : (theme.colors.selection && theme.colors.selection !== theme.background
+                                               ? theme.colors.selection
+                                               : Qt.lighter(theme.background, 1.24))
+    readonly property color borderColor: Qt.alpha(theme.foreground, theme.light ? 0.16 : 0.18)
+    readonly property color mutedColor: Qt.alpha(theme.foreground, 0.65)
     readonly property bool typing: profileDialog.opened
-                                   || primaryHexField.activeFocus
-                                   || secondaryHexField.activeFocus
-                                   || deviceHexField.activeFocus
+                                   || (win.activeFocusItem !== null
+                                       && (win.activeFocusItem instanceof TextInput
+                                           || win.activeFocusItem instanceof TextEdit))
+
+    property bool editingSecondary: false
 
     readonly property var selectedDevice: (backend.selectedDeviceIndex > 0
                                            && backend.selectedDeviceIndex <= backend.devices.length)
                                           ? backend.devices[backend.selectedDeviceIndex - 1]
                                           : null
+
+    readonly property string selectedDeviceError: (win.selectedDevice && backend.deviceErrors[win.selectedDevice.id])
+                                                  ? String(backend.deviceErrors[win.selectedDevice.id])
+                                                  : ""
 
     readonly property var effectCatalog: [
         { id: 0, key: "1", title: qsTr("Lights Off"), subtitle: qsTr("Blackout all synced LEDs"), animated: false, dualColor: false, singleColor: false },
@@ -45,14 +58,40 @@ ApplicationWindow {
 
     readonly property var activeEffectInfo: effectCatalog[Math.max(0, Math.min(effectCatalog.length - 1, backend.activeEffect))]
 
+    readonly property string activeSwatchHex: (win.activeEffectInfo.dualColor && win.editingSecondary)
+                                              ? backend.secondaryColor
+                                              : (backend.themeSync ? String(theme.accent).toUpperCase() : backend.primaryColor)
+
+    readonly property string maxDiagnosticSeverity: {
+        let level = "info"
+        for (let i = 0; i < backend.diagnostics.length; ++i) {
+            const sev = backend.diagnostics[i].severity
+            if (sev === "error") return "error"
+            if (sev === "warning") level = "warning"
+        }
+        return level
+    }
+
+    onActiveEffectInfoChanged: {
+        if (!activeEffectInfo.dualColor)
+            editingSecondary = false
+    }
+
     function categoryLabel(cat) {
         if (cat === "motherboard") return qsTr("Motherboard")
         if (cat === "gpu") return qsTr("Graphics Card")
         if (cat === "memory") return qsTr("Memory")
         if (cat === "fanhub") return qsTr("Fan Hub")
         if (cat === "cooler") return qsTr("Cooler")
+        if (cat === "peripheral") return qsTr("Peripheral")
         if (cat === "systemled") return qsTr("System LED")
         return qsTr("Lighting")
+    }
+
+    function severityColor(sev) {
+        if (sev === "error") return theme.colors.red
+        if (sev === "warning") return theme.colors.yellow
+        return win.mutedColor
     }
 
     function formatNumber(n) {
@@ -60,14 +99,46 @@ ApplicationWindow {
         return Number(n).toLocaleString(Qt.locale(), "f", 0)
     }
 
-    // Keyboard-first shortcuts (all disabled while typing in any field or dialog).
+    function selectFirstErrorDevice() {
+        for (let i = 0; i < backend.devices.length; ++i) {
+            const dev = backend.devices[i]
+            if (backend.deviceErrors[dev.id]) {
+                backend.selectedDeviceIndex = i + 1
+                deviceList.positionViewAtIndex(i, ListView.Contain)
+                return
+            }
+        }
+        diagDialog.open()
+    }
+
+    // Keyboard-first shortcuts (all disabled while typing in any field, SpinBox, or dialog).
     Shortcut { sequence: "Space"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.toggleLights() }
     Shortcut { sequence: "T"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.enableThemeSync() }
     Shortcut { sequence: "R"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.scanHardware() }
     Shortcut { sequence: "S"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: profileDialog.open() }
-    Shortcut { sequence: "D"; enabled: !win.typing && !helpPopup.opened; onActivated: diagDialog.opened ? diagDialog.close() : diagDialog.open() }
-    Shortcut { sequence: "Up"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.selectedDeviceIndex = Math.max(0, backend.selectedDeviceIndex - 1) }
-    Shortcut { sequence: "Down"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.selectedDeviceIndex = Math.min(backend.deviceCount, backend.selectedDeviceIndex + 1) }
+    Shortcut {
+        sequence: "D"
+        enabled: !win.typing && !helpPopup.opened
+        onActivated: diagDialog.opened ? diagDialog.close() : diagDialog.open()
+    }
+    Shortcut {
+        sequence: "Up"
+        enabled: !win.typing && !helpPopup.opened && !diagDialog.opened
+        onActivated: {
+            backend.selectedDeviceIndex = Math.max(0, backend.selectedDeviceIndex - 1)
+            if (backend.selectedDeviceIndex > 0)
+                deviceList.positionViewAtIndex(backend.selectedDeviceIndex - 1, ListView.Contain)
+        }
+    }
+    Shortcut {
+        sequence: "Down"
+        enabled: !win.typing && !helpPopup.opened && !diagDialog.opened
+        onActivated: {
+            backend.selectedDeviceIndex = Math.min(backend.deviceCount, backend.selectedDeviceIndex + 1)
+            if (backend.selectedDeviceIndex > 0)
+                deviceList.positionViewAtIndex(backend.selectedDeviceIndex - 1, ListView.Contain)
+        }
+    }
     Shortcut { sequence: "1"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.setEffect(0) }
     Shortcut { sequence: "2"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.setEffect(1) }
     Shortcut { sequence: "3"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.setEffect(2) }
@@ -76,11 +147,18 @@ ApplicationWindow {
     Shortcut { sequence: "6"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.setEffect(5) }
     Shortcut { sequence: "7"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.setEffect(6) }
     Shortcut { sequence: "8"; enabled: !win.typing && !helpPopup.opened && !diagDialog.opened; onActivated: backend.setEffect(7) }
-    Shortcut { sequence: "?"; enabled: !win.typing; onActivated: helpPopup.opened ? helpPopup.close() : helpPopup.open() }
+    Shortcut {
+        sequence: "?"
+        enabled: !win.typing && !diagDialog.opened
+        onActivated: helpPopup.opened ? helpPopup.close() : helpPopup.open()
+    }
+    Shortcut { sequence: "Escape"; enabled: win.typing && !profileDialog.opened; onActivated: rootContent.forceActiveFocus() }
     Shortcut { sequence: "Q"; enabled: !win.typing; onActivated: Qt.quit() }
 
     Item {
+        id: rootContent
         anchors.fill: parent
+        focus: true
         LayoutMirroring.enabled: win.rightToLeft
         LayoutMirroring.childrenInherit: true
 
@@ -123,12 +201,41 @@ ApplicationWindow {
 
                         Label {
                             id: summaryLabel
+                            objectName: "summaryLabel"
                             anchors.centerIn: parent
                             font.pixelSize: 12
                             color: win.mutedColor
                             text: backend.scanning
                                   ? qsTr("Scanning...")
-                                  : qsTr("%1 · %2 LEDs").arg(backend.statusText).arg(win.formatNumber(backend.totalLeds))
+                                  : qsTr("%1 · %2 LEDs")
+                                        .arg(qsTr("%Ln devices ready", "", backend.deviceCount))
+                                        .arg(win.formatNumber(backend.totalLeds))
+                        }
+                    }
+
+                    Rectangle {
+                        id: writeErrorPill
+                        objectName: "writeErrorPill"
+                        visible: backend.hasWriteErrors
+                        Layout.preferredHeight: 26
+                        Layout.preferredWidth: writeErrorLabel.implicitWidth + 18
+                        radius: Math.min(4, theme.radius)
+                        color: Qt.alpha(theme.colors.red, 0.16)
+                        border.color: theme.colors.red
+                        border.width: 1
+
+                        Label {
+                            id: writeErrorLabel
+                            anchors.centerIn: parent
+                            font.pixelSize: 12
+                            font.weight: Font.Medium
+                            color: theme.colors.red
+                            text: qsTr("Write error")
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: win.selectFirstErrorDevice()
                         }
                     }
 
@@ -180,7 +287,11 @@ ApplicationWindow {
                         flat: true
                         Material.roundedScale: theme.radius
                         text: "?"
-                        onClicked: helpPopup.open()
+                        onClicked: {
+                            if (diagDialog.opened)
+                                diagDialog.close()
+                            helpPopup.open()
+                        }
                     }
                 }
 
@@ -217,7 +328,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 54
                             radius: Math.min(4, theme.radius)
-                            color: backend.selectedDeviceIndex === 0 ? theme.colors.selection : "transparent"
+                            color: backend.selectedDeviceIndex === 0 ? win.selectionColor : "transparent"
 
                             RowLayout {
                                 anchors.fill: parent
@@ -253,7 +364,10 @@ ApplicationWindow {
 
                             MouseArea {
                                 anchors.fill: parent
-                                onClicked: backend.selectedDeviceIndex = 0
+                                onClicked: {
+                                    rootContent.forceActiveFocus()
+                                    backend.selectedDeviceIndex = 0
+                                }
                             }
                         }
 
@@ -283,10 +397,16 @@ ApplicationWindow {
                                 delegate: Rectangle {
                                     required property int index
                                     required property var modelData
+                                    readonly property string deviceError: backend.deviceErrors[modelData.id]
+                                                                          ? String(backend.deviceErrors[modelData.id])
+                                                                          : ""
+                                    readonly property color livePreviewColor: backend.previewColors[modelData.id]
+                                                                              ? backend.previewColors[modelData.id]
+                                                                              : modelData.previewColor
                                     width: ListView.view.width
                                     height: 58
                                     radius: Math.min(4, theme.radius)
-                                    color: backend.selectedDeviceIndex === (index + 1) ? theme.colors.selection : "transparent"
+                                    color: backend.selectedDeviceIndex === (index + 1) ? win.selectionColor : "transparent"
 
                                     RowLayout {
                                         anchors.fill: parent
@@ -298,9 +418,9 @@ ApplicationWindow {
                                             Layout.preferredWidth: 10
                                             Layout.preferredHeight: 10
                                             radius: 5
-                                            color: modelData.enabled && backend.lightsOn
-                                                   ? modelData.previewColor
-                                                   : win.mutedColor
+                                            color: deviceError !== ""
+                                                   ? theme.colors.red
+                                                   : (modelData.enabled && backend.lightsOn ? livePreviewColor : win.mutedColor)
                                             border.color: win.borderColor
                                             border.width: 1
                                         }
@@ -330,16 +450,24 @@ ApplicationWindow {
                                         }
 
                                         Label {
-                                            visible: !modelData.enabled || !modelData.syncWithGlobal
-                                            text: !modelData.enabled ? qsTr("Off") : qsTr("Custom")
+                                            visible: deviceError !== "" || !modelData.enabled || !modelData.syncWithGlobal
+                                            text: deviceError !== ""
+                                                  ? qsTr("Error")
+                                                  : (!modelData.enabled ? qsTr("Off") : qsTr("Custom"))
                                             font.pixelSize: 11
-                                            color: !modelData.enabled ? win.mutedColor : theme.accent
+                                            font.weight: deviceError !== "" ? Font.DemiBold : Font.Normal
+                                            color: deviceError !== ""
+                                                   ? theme.colors.red
+                                                   : (!modelData.enabled ? win.mutedColor : theme.accent)
                                         }
                                     }
 
                                     MouseArea {
                                         anchors.fill: parent
-                                        onClicked: backend.selectedDeviceIndex = index + 1
+                                        onClicked: {
+                                            rootContent.forceActiveFocus()
+                                            backend.selectedDeviceIndex = index + 1
+                                        }
                                     }
                                 }
                             }
@@ -364,7 +492,9 @@ ApplicationWindow {
                             Layout.preferredHeight: 42
                             radius: Math.min(4, theme.radius)
                             color: theme.background
-                            border.color: win.borderColor
+                            border.color: win.maxDiagnosticSeverity === "info"
+                                          ? win.borderColor
+                                          : win.severityColor(win.maxDiagnosticSeverity)
                             border.width: 1
 
                             RowLayout {
@@ -372,6 +502,13 @@ ApplicationWindow {
                                 anchors.leftMargin: 10
                                 anchors.rightMargin: 10
                                 spacing: 8
+
+                                Rectangle {
+                                    Layout.preferredWidth: 8
+                                    Layout.preferredHeight: 8
+                                    radius: 4
+                                    color: win.severityColor(win.maxDiagnosticSeverity)
+                                }
 
                                 Label {
                                     Layout.fillWidth: true
@@ -518,6 +655,8 @@ ApplicationWindow {
 
                                         RowLayout {
                                             Layout.fillWidth: true
+                                            spacing: 8
+
                                             Label {
                                                 Layout.fillWidth: true
                                                 text: backend.themeSync
@@ -526,11 +665,59 @@ ApplicationWindow {
                                                 font.pixelSize: 14
                                                 font.weight: Font.DemiBold
                                             }
+
                                             Label {
                                                 visible: backend.themeSync
                                                 text: qsTr("Auto-syncing with colors.toml")
                                                 font.pixelSize: 12
                                                 color: theme.accent
+                                            }
+
+                                            RowLayout {
+                                                visible: win.activeEffectInfo.dualColor
+                                                spacing: 4
+
+                                                Rectangle {
+                                                    Layout.preferredHeight: 24
+                                                    Layout.preferredWidth: primaryTargetLbl.implicitWidth + 14
+                                                    radius: Math.min(4, theme.radius)
+                                                    color: !win.editingSecondary ? theme.accent : theme.background
+                                                    border.color: !win.editingSecondary ? theme.accent : win.borderColor
+                                                    border.width: 1
+                                                    Label {
+                                                        id: primaryTargetLbl
+                                                        anchors.centerIn: parent
+                                                        text: qsTr("Primary")
+                                                        font.pixelSize: 11
+                                                        font.weight: Font.Medium
+                                                        color: !win.editingSecondary ? theme.accentForeground : theme.foreground
+                                                    }
+                                                    MouseArea {
+                                                        anchors.fill: parent
+                                                        onClicked: win.editingSecondary = false
+                                                    }
+                                                }
+
+                                                Rectangle {
+                                                    Layout.preferredHeight: 24
+                                                    Layout.preferredWidth: secondaryTargetLbl.implicitWidth + 14
+                                                    radius: Math.min(4, theme.radius)
+                                                    color: win.editingSecondary ? theme.accent : theme.background
+                                                    border.color: win.editingSecondary ? theme.accent : win.borderColor
+                                                    border.width: 1
+                                                    Label {
+                                                        id: secondaryTargetLbl
+                                                        anchors.centerIn: parent
+                                                        text: qsTr("Secondary")
+                                                        font.pixelSize: 11
+                                                        font.weight: Font.Medium
+                                                        color: win.editingSecondary ? theme.accentForeground : theme.foreground
+                                                    }
+                                                    MouseArea {
+                                                        anchors.fill: parent
+                                                        onClicked: win.editingSecondary = true
+                                                    }
+                                                }
                                             }
                                         }
 
@@ -542,18 +729,22 @@ ApplicationWindow {
                                                 model: backend.themePaletteSwatches
                                                 delegate: Rectangle {
                                                     required property var modelData
+                                                    readonly property bool selected: win.activeSwatchHex === modelData.hex
                                                     width: 34
                                                     height: 34
                                                     radius: Math.min(4, theme.radius)
                                                     color: modelData.hex
-                                                    border.color: backend.primaryColor === modelData.hex
-                                                                  ? theme.foreground
-                                                                  : win.borderColor
-                                                    border.width: backend.primaryColor === modelData.hex ? 2 : 1
+                                                    border.color: selected ? theme.foreground : win.borderColor
+                                                    border.width: selected ? 2 : 1
 
                                                     MouseArea {
                                                         anchors.fill: parent
-                                                        onClicked: backend.setPrimaryColor(modelData.hex)
+                                                        onClicked: {
+                                                            if (win.activeEffectInfo.dualColor && win.editingSecondary)
+                                                                backend.setSecondaryColor(modelData.hex)
+                                                            else
+                                                                backend.setPrimaryColor(modelData.hex)
+                                                        }
                                                     }
                                                 }
                                             }
@@ -578,13 +769,15 @@ ApplicationWindow {
                                                     objectName: "primaryHexField"
                                                     Layout.preferredWidth: 140
                                                     placeholderText: qsTr("Primary Hex")
-                                                    text: backend.themeSync ? String(theme.accent).toUpperCase() : backend.primaryColor
                                                     Material.roundedScale: theme.radius
                                                     onEditingFinished: backend.setPrimaryColor(text)
-                                                    onAccepted: {
-                                                        backend.setPrimaryColor(text)
-                                                        focus = false
-                                                    }
+                                                    onAccepted: focus = false
+                                                }
+                                                Binding {
+                                                    target: primaryHexField
+                                                    property: "text"
+                                                    value: backend.themeSync ? String(theme.accent).toUpperCase() : backend.primaryColor
+                                                    when: !primaryHexField.activeFocus
                                                 }
                                             }
 
@@ -604,13 +797,15 @@ ApplicationWindow {
                                                     objectName: "secondaryHexField"
                                                     Layout.preferredWidth: 140
                                                     placeholderText: qsTr("Secondary Hex")
-                                                    text: backend.secondaryColor
                                                     Material.roundedScale: theme.radius
                                                     onEditingFinished: backend.setSecondaryColor(text)
-                                                    onAccepted: {
-                                                        backend.setSecondaryColor(text)
-                                                        focus = false
-                                                    }
+                                                    onAccepted: focus = false
+                                                }
+                                                Binding {
+                                                    target: secondaryHexField
+                                                    property: "text"
+                                                    value: backend.secondaryColor
+                                                    when: !secondaryHexField.activeFocus
                                                 }
                                             }
 
@@ -733,7 +928,7 @@ ApplicationWindow {
                                                 model: backend.profiles
                                                 delegate: Rectangle {
                                                     required property var modelData
-                                                    width: chipRow.implicitWidth + 18
+                                                    width: chipRow.implicitWidth + 14
                                                     height: 34
                                                     radius: Math.min(4, theme.radius)
                                                     color: theme.background
@@ -743,26 +938,59 @@ ApplicationWindow {
                                                     RowLayout {
                                                         id: chipRow
                                                         anchors.centerIn: parent
-                                                        spacing: 8
+                                                        spacing: 6
+
+                                                        Item {
+                                                            Layout.preferredWidth: applyRow.implicitWidth + 4
+                                                            Layout.preferredHeight: 30
+
+                                                            RowLayout {
+                                                                id: applyRow
+                                                                anchors.centerIn: parent
+                                                                spacing: 8
+
+                                                                Rectangle {
+                                                                    Layout.preferredWidth: 8
+                                                                    Layout.preferredHeight: 8
+                                                                    radius: 4
+                                                                    color: modelData.effect === 0
+                                                                           ? win.mutedColor
+                                                                           : (modelData.effect === 1 ? theme.accent : modelData.primaryColor)
+                                                                }
+
+                                                                Label {
+                                                                    text: modelData.name
+                                                                    font.pixelSize: 12
+                                                                }
+                                                            }
+
+                                                            MouseArea {
+                                                                anchors.fill: parent
+                                                                onClicked: backend.applyProfile(modelData.name)
+                                                            }
+                                                        }
 
                                                         Rectangle {
-                                                            Layout.preferredWidth: 8
-                                                            Layout.preferredHeight: 8
-                                                            radius: 4
-                                                            color: modelData.effect === 0
-                                                                   ? win.mutedColor
-                                                                   : (modelData.effect === 1 ? theme.accent : modelData.primaryColor)
-                                                        }
+                                                            objectName: "deleteProfile_" + modelData.name
+                                                            Layout.preferredWidth: 20
+                                                            Layout.preferredHeight: 20
+                                                            radius: Math.min(4, theme.radius)
+                                                            color: deleteArea.containsMouse ? Qt.alpha(theme.colors.red, 0.18) : "transparent"
 
-                                                        Label {
-                                                            text: modelData.name
-                                                            font.pixelSize: 12
-                                                        }
-                                                    }
+                                                            Label {
+                                                                anchors.centerIn: parent
+                                                                text: "×"
+                                                                font.pixelSize: 13
+                                                                color: deleteArea.containsMouse ? theme.colors.red : win.mutedColor
+                                                            }
 
-                                                    MouseArea {
-                                                        anchors.fill: parent
-                                                        onClicked: backend.applyProfile(modelData.name)
+                                                            MouseArea {
+                                                                id: deleteArea
+                                                                anchors.fill: parent
+                                                                hoverEnabled: true
+                                                                onClicked: backend.deleteProfile(modelData.name)
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -816,6 +1044,30 @@ ApplicationWindow {
                                                     .arg(win.selectedDevice.location)
                                                     .arg(win.formatNumber(win.selectedDevice.totalLeds))
                                               : ""
+                                    }
+                                }
+
+                                // Hardware Write Error Banner (visible when controller failed last write)
+                                Rectangle {
+                                    objectName: "deviceErrorBanner"
+                                    visible: win.selectedDeviceError !== ""
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: devErrLabel.implicitHeight + 20
+                                    radius: Math.min(4, theme.radius)
+                                    color: Qt.alpha(theme.colors.red, 0.14)
+                                    border.color: theme.colors.red
+                                    border.width: 1
+
+                                    Label {
+                                        id: devErrLabel
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.margins: 12
+                                        wrapMode: Text.Wrap
+                                        font.pixelSize: 12
+                                        color: theme.colors.red
+                                        text: qsTr("Hardware write failed: %1").arg(win.selectedDeviceError)
                                     }
                                 }
 
@@ -876,31 +1128,63 @@ ApplicationWindow {
                                             }
                                         }
 
-                                        RowLayout {
+                                        ColumnLayout {
                                             visible: win.selectedDevice !== null && !win.selectedDevice.syncWithGlobal
                                             Layout.fillWidth: true
                                             spacing: 10
 
-                                            Rectangle {
-                                                Layout.preferredWidth: 26
-                                                Layout.preferredHeight: 26
-                                                radius: Math.min(4, theme.radius)
-                                                color: win.selectedDevice ? win.selectedDevice.customColor : "#FF00FF"
-                                                border.color: win.borderColor
-                                                border.width: 1
+                                            Flow {
+                                                Layout.fillWidth: true
+                                                spacing: 8
+
+                                                Repeater {
+                                                    model: backend.themePaletteSwatches
+                                                    delegate: Rectangle {
+                                                        required property var modelData
+                                                        readonly property bool selected: win.selectedDevice !== null
+                                                                                         && win.selectedDevice.customColor === modelData.hex
+                                                        width: 28
+                                                        height: 28
+                                                        radius: Math.min(4, theme.radius)
+                                                        color: modelData.hex
+                                                        border.color: selected ? theme.foreground : win.borderColor
+                                                        border.width: selected ? 2 : 1
+
+                                                        MouseArea {
+                                                            anchors.fill: parent
+                                                            onClicked: if (win.selectedDevice) backend.setDeviceCustomColor(win.selectedDevice.id, modelData.hex)
+                                                        }
+                                                    }
+                                                }
                                             }
 
-                                            TextField {
-                                                id: deviceHexField
-                                                Layout.preferredWidth: 160
-                                                placeholderText: qsTr("Device Hex Color")
-                                                text: win.selectedDevice ? win.selectedDevice.customColor : ""
-                                                Material.roundedScale: theme.radius
-                                                onEditingFinished: if (win.selectedDevice) backend.setDeviceCustomColor(win.selectedDevice.id, text)
-                                                onAccepted: {
-                                                    if (win.selectedDevice)
-                                                        backend.setDeviceCustomColor(win.selectedDevice.id, text)
-                                                    focus = false
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 10
+
+                                                Rectangle {
+                                                    Layout.preferredWidth: 26
+                                                    Layout.preferredHeight: 26
+                                                    radius: Math.min(4, theme.radius)
+                                                    color: win.selectedDevice ? win.selectedDevice.customColor : "#FF00FF"
+                                                    border.color: win.borderColor
+                                                    border.width: 1
+                                                }
+
+                                                TextField {
+                                                    id: deviceHexField
+                                                    objectName: "deviceHexField"
+                                                    Layout.preferredWidth: 160
+                                                    placeholderText: qsTr("Device Hex Color")
+                                                    Material.roundedScale: theme.radius
+                                                    onEditingFinished: if (win.selectedDevice) backend.setDeviceCustomColor(win.selectedDevice.id, text)
+                                                    onAccepted: focus = false
+                                                }
+                                                Binding {
+                                                    target: deviceHexField
+                                                    property: "text"
+                                                    value: win.selectedDevice ? win.selectedDevice.customColor : ""
+                                                    when: !deviceHexField.activeFocus
                                                 }
                                             }
                                         }
@@ -962,6 +1246,7 @@ ApplicationWindow {
                                                 Item { Layout.fillWidth: true }
 
                                                 SpinBox {
+                                                    objectName: "zoneSpinBox_" + modelData.index
                                                     visible: modelData.resizable
                                                     from: modelData.minLeds
                                                     to: modelData.maxLeds
@@ -1004,7 +1289,6 @@ ApplicationWindow {
             border.color: win.borderColor
             radius: theme.radius
         }
-        standardButtons: Dialog.Ok | Dialog.Cancel
         onOpened: {
             profileNameField.text = ""
             profileNameField.forceActiveFocus()
@@ -1027,7 +1311,41 @@ ApplicationWindow {
                 Layout.preferredWidth: 340
                 placeholderText: qsTr("Profile name")
                 Material.roundedScale: theme.radius
-                onAccepted: profileDialog.accept()
+                onAccepted: {
+                    if (text.trim().length > 0)
+                        profileDialog.accept()
+                }
+            }
+        }
+
+        footer: DialogButtonBox {
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+            background: Item {}
+
+            Button {
+                flat: true
+                Material.roundedScale: theme.radius
+                text: qsTr("Cancel")
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+                onClicked: profileDialog.reject()
+            }
+
+            Button {
+                id: profileSaveConfirmButton
+                objectName: "profileSaveConfirmButton"
+                highlighted: true
+                enabled: profileNameField.text.trim().length > 0
+                Material.roundedScale: theme.radius
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+                onClicked: profileDialog.accept()
+                contentItem: Label {
+                    text: qsTr("Save")
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    color: profileSaveConfirmButton.enabled ? theme.accentForeground : win.mutedColor
+                    font.weight: Font.Medium
+                }
             }
         }
     }
@@ -1045,7 +1363,6 @@ ApplicationWindow {
             border.color: win.borderColor
             radius: theme.radius
         }
-        standardButtons: Dialog.Close
 
         ColumnLayout {
             implicitWidth: 500
@@ -1061,46 +1378,88 @@ ApplicationWindow {
                 text: qsTr("All detected controllers are healthy and accessible.")
             }
 
-            Repeater {
-                model: backend.diagnostics
-                delegate: Rectangle {
-                    required property var modelData
-                    Layout.fillWidth: true
-                    Layout.preferredWidth: 500
-                    implicitHeight: diagRowCol.implicitHeight + 20
-                    radius: Math.min(4, theme.radius)
-                    color: win.surfaceColor
-                    border.color: win.borderColor
-                    border.width: 1
+            ScrollView {
+                visible: backend.diagnostics.length > 0
+                Layout.preferredWidth: 500
+                Layout.preferredHeight: Math.min(360, diagListCol.implicitHeight + 4)
+                clip: true
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
-                    ColumnLayout {
-                        id: diagRowCol
-                        x: 12
-                        y: 10
-                        width: parent.width - 24
-                        spacing: 4
+                ColumnLayout {
+                    id: diagListCol
+                    width: 492
+                    spacing: 10
 
-                        Label {
+                    Repeater {
+                        model: backend.diagnostics
+                        delegate: Rectangle {
+                            required property var modelData
                             Layout.fillWidth: true
-                            text: modelData.source
-                            font.weight: Font.DemiBold
-                        }
-                        Label {
-                            Layout.fillWidth: true
-                            text: modelData.message
-                            font.pixelSize: 12
-                            wrapMode: Text.Wrap
-                        }
-                        Label {
-                            Layout.fillWidth: true
-                            visible: modelData.hint !== ""
-                            text: modelData.hint
-                            font.pixelSize: 11
-                            color: win.mutedColor
-                            wrapMode: Text.Wrap
+                            implicitHeight: diagRowCol.implicitHeight + 20
+                            radius: Math.min(4, theme.radius)
+                            color: win.surfaceColor
+                            border.color: modelData.severity === "info"
+                                          ? win.borderColor
+                                          : win.severityColor(modelData.severity)
+                            border.width: 1
+
+                            ColumnLayout {
+                                id: diagRowCol
+                                x: 12
+                                y: 10
+                                width: parent.width - 24
+                                spacing: 4
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
+                                    Rectangle {
+                                        Layout.preferredWidth: 8
+                                        Layout.preferredHeight: 8
+                                        radius: 4
+                                        color: win.severityColor(modelData.severity)
+                                    }
+
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: modelData.source
+                                        font.weight: Font.DemiBold
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: modelData.message
+                                    font.pixelSize: 12
+                                    wrapMode: Text.Wrap
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    visible: modelData.hint !== ""
+                                    text: modelData.hint
+                                    font.pixelSize: 11
+                                    color: win.mutedColor
+                                    wrapMode: Text.Wrap
+                                }
+                            }
                         }
                     }
                 }
+            }
+        }
+
+        footer: DialogButtonBox {
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+            background: Item {}
+
+            Button {
+                flat: true
+                Material.roundedScale: theme.radius
+                text: qsTr("Close")
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+                onClicked: diagDialog.close()
             }
         }
     }

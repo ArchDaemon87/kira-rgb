@@ -8,16 +8,17 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonParseError>
 #include <QMetaObject>
 #include <QMutexLocker>
 #include <QSaveFile>
 #include <QStandardPaths>
-#include <QVariantMap>
 
 namespace {
 
-constexpr int kAnimFrameMs = 45;     // ~22 FPS: smooth across HID/I2C without saturating SMBus
+constexpr int kAnimFrameMs = 45;
 constexpr int kKeepAliveTickMs = 15000;
+constexpr int kSaveDebounceMs = 250;
 
 QVariantMap deviceInfoToMap(const RgbDeviceInfo &d) {
     QVariantList zoneList;
@@ -49,6 +50,8 @@ QVariantMap deviceInfoToMap(const RgbDeviceInfo &d) {
         {QStringLiteral("syncWithGlobal"), d.syncWithGlobal},
         {QStringLiteral("customColor"), d.customColor.toHex()},
         {QStringLiteral("previewColor"), d.previewColor.toHex()},
+        {QStringLiteral("writeOk"), d.writeOk},
+        {QStringLiteral("lastError"), d.lastError},
         {QStringLiteral("zones"), zoneList},
     };
 }
@@ -59,16 +62,25 @@ Backend::Backend(Theme *theme,
                  std::unique_ptr<HardwareScanner> scanner,
                  const QString &configDirOverride,
                  bool autoScan,
+                 bool headlessMode,
+                 bool dryRun,
                  QObject *parent)
     : QObject(parent)
     , m_theme(theme)
     , m_scanner(scanner ? std::move(scanner) : std::make_unique<LinuxHardwareScanner>())
     , m_configDir(configDirOverride.isEmpty()
                       ? QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
-                      : configDirOverride) {
-    m_animClock.start();
-    loadConfig();
+                      : configDirOverride)
+    , m_headlessMode(headlessMode)
+    , m_dryRun(dryRun) {
+    m_phaseClock.start();
+    // Sync theme palette BEFORE loadConfig so built-in default profiles inherit live theme colors.
     syncThemeColors();
+    loadConfig();
+
+    m_saveTimer.setSingleShot(true);
+    m_saveTimer.setInterval(kSaveDebounceMs);
+    connect(&m_saveTimer, &QTimer::timeout, this, [this] { saveConfig(); });
 
     if (m_theme) {
         connect(m_theme, &Theme::changed, this, [this] {
@@ -81,42 +93,76 @@ Backend::Backend(Theme *theme,
         });
     }
 
-    m_worker = new QObject();
-    m_worker->moveToThread(&m_workerThread);
-    connect(&m_workerThread, &QThread::finished, m_worker, &QObject::deleteLater);
-    m_workerThread.start();
+    if (!m_headlessMode) {
+        m_worker = new QObject();
+        m_worker->moveToThread(&m_workerThread);
+        connect(&m_workerThread, &QThread::finished, m_worker, &QObject::deleteLater);
+        m_workerThread.start();
 
-    m_animTimer.setInterval(kAnimFrameMs);
-    connect(&m_animTimer, &QTimer::timeout, this, [this] {
-        scheduleHardwarePush();
-    });
+        m_animTimer.setInterval(kAnimFrameMs);
+        connect(&m_animTimer, &QTimer::timeout, this, [this] {
+            advanceAnimationPhase();
+            scheduleHardwarePush();
+        });
 
-    m_keepAliveTimer.setInterval(kKeepAliveTickMs);
-    connect(&m_keepAliveTimer, &QTimer::timeout, this, [this] {
-        if (m_shuttingDown || m_scanning)
-            return;
-        QMetaObject::invokeMethod(m_worker, [this] {
-            QMutexLocker lock(&m_hwMutex);
-            for (auto &dev : m_devices)
-                dev->keepAlive();
-        }, Qt::QueuedConnection);
-    });
-    m_keepAliveTimer.start();
+        m_keepAliveTimer.setInterval(kKeepAliveTickMs);
+        connect(&m_keepAliveTimer, &QTimer::timeout, this, [this] {
+            if (m_shuttingDown.load() || m_scanning || m_dryRun)
+                return;
+            QMetaObject::invokeMethod(m_worker, [this] {
+                QMutexLocker lock(&m_hwMutex);
+                for (auto &dev : m_devices) {
+                    if (m_shuttingDown.load())
+                        break;
+                    dev->keepAlive();
+                }
+            }, Qt::QueuedConnection);
+        });
+        m_keepAliveTimer.start();
+    }
 
     if (autoScan)
         scanHardware();
 }
 
 Backend::~Backend() {
-    m_shuttingDown = true;
+    m_shuttingDown.store(true);
     m_animTimer.stop();
     m_keepAliveTimer.stop();
-    m_workerThread.quit();
-    m_workerThread.wait(3000);
+    if (m_saveTimer.isActive()) {
+        m_saveTimer.stop();
+        saveConfig();
+    }
+    if (m_workerThread.isRunning()) {
+        m_workerThread.quit();
+        // Wait until the worker exits cleanly so m_hwMutex and m_devices are never destroyed under it.
+        m_workerThread.wait();
+    }
 }
 
 QString Backend::configPath() const {
     return QDir(m_configDir).filePath(QStringLiteral("config.json"));
+}
+
+void Backend::setStaticThemeColors(const RgbColor &accent, const RgbColor &secondary) {
+    m_themeAccent = accent;
+    m_themeSecondary = secondary;
+    emit themePaletteChanged();
+}
+
+QString Backend::findDeviceId(const QString &query) const {
+    const QString q = query.trimmed();
+    if (q.isEmpty())
+        return {};
+    for (const auto &d : m_deviceSnapshots) {
+        if (d.id.compare(q, Qt::CaseInsensitive) == 0)
+            return d.id;
+    }
+    for (const auto &d : m_deviceSnapshots) {
+        if (d.name.contains(q, Qt::CaseInsensitive))
+            return d.id;
+    }
+    return {};
 }
 
 QVariantList Backend::devices() const {
@@ -128,14 +174,18 @@ QVariantList Backend::devices() const {
 
 QVariantList Backend::diagnostics() const {
     QVariantList list;
-    for (const auto &diag : m_diagnostics) {
-        list.append(QVariantMap{
-            {QStringLiteral("severity"), diag.severity},
-            {QStringLiteral("source"), diag.source},
-            {QStringLiteral("message"), diag.message},
-            {QStringLiteral("hint"), diag.hint},
-        });
-    }
+    auto appendList = [&](const QVector<HardwareDiagnostic> &src) {
+        for (const auto &diag : src) {
+            list.append(QVariantMap{
+                {QStringLiteral("severity"), diag.severity},
+                {QStringLiteral("source"), diag.source},
+                {QStringLiteral("message"), diag.message},
+                {QStringLiteral("hint"), diag.hint},
+            });
+        }
+    };
+    appendList(m_configDiagnostics);
+    appendList(m_diagnostics);
     return list;
 }
 
@@ -188,7 +238,6 @@ QVariantList Backend::themePaletteSwatches() const {
         }
     }
 
-    // Ensure rich fallback swatches even outside an Omarchy theme.
     addSwatch(QStringLiteral("Amber"), QColor("#FFD60A"));
     addSwatch(QStringLiteral("Magenta"), QColor("#FF00FF"));
     addSwatch(QStringLiteral("Cyan"), QColor("#00E5FF"));
@@ -240,6 +289,12 @@ EffectParams Backend::currentEffectParams() const {
     return params;
 }
 
+void Backend::advanceAnimationPhase() {
+    const double dtSec = m_phaseClock.restart() / 1000.0;
+    if (dtSec > 0.0 && dtSec < 1.0)
+        m_animPhase += dtSec * effectSpeedRate(m_speed);
+}
+
 void Backend::loadConfig() {
     m_profiles = {
         {QStringLiteral("Omarchy Theme"), EffectId::ThemeSync, m_themeAccent, m_themeSecondary, 100, 50},
@@ -248,18 +303,30 @@ void Backend::loadConfig() {
     };
 
     QFile f(configPath());
-    if (!f.open(QIODevice::ReadOnly))
+    if (!f.exists() || !f.open(QIODevice::ReadOnly))
         return;
 
-    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
-    if (!doc.isObject())
+    QJsonParseError err {};
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject()) {
+        m_configDiagnostics.append({
+            QStringLiteral("warning"),
+            QStringLiteral("Configuration"),
+            QStringLiteral("Could not parse %1 (%2); loaded defaults.").arg(configPath(), err.errorString()),
+            QStringLiteral("Saving a setting will rewrite a clean configuration file."),
+        });
         return;
+    }
+
     const QJsonObject root = doc.object();
 
     bool okEffect = false;
     const EffectId loadedEffect = effectIdFromString(root.value(QStringLiteral("effect")).toString(), &okEffect);
-    if (okEffect)
+    if (okEffect) {
         m_effect = loadedEffect;
+        if (m_effect != EffectId::Off)
+            m_lastOnEffect = m_effect;
+    }
     bool okLast = false;
     const EffectId loadedLast = effectIdFromString(root.value(QStringLiteral("lastOnEffect")).toString(), &okLast);
     if (okLast && loadedLast != EffectId::Off)
@@ -296,6 +363,7 @@ void Backend::loadConfig() {
         m_savedOverrides.insert(it.key(), ov);
     }
 
+    // Respect an explicitly saved profiles array even when empty so deleted profiles stay deleted.
     if (root.contains(QStringLiteral("profiles")) && root.value(QStringLiteral("profiles")).isArray()) {
         QVector<LightingProfile> loadedProfiles;
         const QJsonArray arr = root.value(QStringLiteral("profiles")).toArray();
@@ -313,12 +381,14 @@ void Backend::loadConfig() {
             lp.speed = qBound(1, pObj.value(QStringLiteral("speed")).toInt(50), 100);
             loadedProfiles.append(lp);
         }
-        if (!loadedProfiles.isEmpty())
-            m_profiles = loadedProfiles;
+        m_profiles = loadedProfiles;
     }
 }
 
 void Backend::saveConfig() const {
+    if (m_dryRun)
+        return;
+
     QDir().mkpath(m_configDir);
 
     QJsonObject root;
@@ -371,11 +441,27 @@ void Backend::saveConfig() const {
     out.commit();
 }
 
-void Backend::applySavedOverridesLocked() {
+void Backend::scheduleConfigSave() {
+    if (m_dryRun)
+        return;
+    if (m_headlessMode) {
+        saveConfig();
+        return;
+    }
+    m_saveTimer.start();
+}
+
+void Backend::saveConfigNow() {
+    if (m_saveTimer.isActive())
+        m_saveTimer.stop();
+    saveConfig();
+}
+
+void Backend::applySavedOverridesLocked(const QMap<QString, SavedDeviceOverride> &overrides) {
     for (auto &dev : m_devices) {
         auto &info = dev->info();
-        const auto it = m_savedOverrides.constFind(info.id);
-        if (it == m_savedOverrides.constEnd())
+        const auto it = overrides.constFind(info.id);
+        if (it == overrides.constEnd())
             continue;
         if (it->hasEnabled)
             info.enabled = it->enabled;
@@ -392,10 +478,16 @@ void Backend::applySavedOverridesLocked() {
     }
 }
 
-void Backend::applyFrameNowLocked(double timeSec) {
-    const EffectParams params = currentEffectParams();
+Backend::FrameReport Backend::applyFrameNowLocked(const EffectParams &params,
+                                                  const QMap<QString, SavedDeviceOverride> &overrides,
+                                                  double phaseCycles) {
+    FrameReport report;
+    applySavedOverridesLocked(overrides);
 
     for (auto &dev : m_devices) {
+        if (m_shuttingDown.load())
+            break;
+
         auto &info = dev->info();
         const int ledCount = info.totalLeds();
         if (ledCount <= 0)
@@ -407,12 +499,25 @@ void Backend::applyFrameNowLocked(double timeSec) {
         } else if (!info.syncWithGlobal) {
             frame.fill(info.customColor.scaled(params.brightness), ledCount);
         } else {
-            frame = renderEffectFrame(ledCount, timeSec, params);
+            frame = renderEffectPhase(ledCount, phaseCycles, params);
         }
 
-        dev->applyColors(frame);
-        info.previewColor = frame.isEmpty() ? RgbColor{0, 0, 0} : frame.first();
+        info.lastError.clear();
+        const bool ok = m_dryRun ? true : dev->applyColors(frame);
+        info.writeOk = ok;
+        if (ok) {
+            info.lastError.clear();
+            info.previewColor = frame.isEmpty() ? RgbColor{0, 0, 0} : frame.first();
+            report.previewColors.insert(info.id, info.previewColor.toHex());
+        } else {
+            if (info.lastError.isEmpty())
+                info.lastError = QStringLiteral("Write failed on %1").arg(info.location);
+            report.allSucceeded = false;
+            report.previewColors.insert(info.id, info.previewColor.toHex());
+            report.deviceErrors.insert(info.id, info.lastError);
+        }
     }
+    return report;
 }
 
 void Backend::scanHardwareSync(bool applyImmediately) {
@@ -421,75 +526,102 @@ void Backend::scanHardwareSync(bool applyImmediately) {
 
     auto scanRes = m_scanner->scan();
     const int elapsed = static_cast<int>(timer.elapsed());
+    const EffectParams params = currentEffectParams();
+    const auto overridesCopy = m_savedOverrides;
 
     QVector<RgbDeviceInfo> snapshots;
+    FrameReport report;
     {
         QMutexLocker lock(&m_hwMutex);
         m_devices = std::move(scanRes.devices);
-        applySavedOverridesLocked();
-        if (applyImmediately)
-            applyFrameNowLocked(m_animClock.elapsed() / 1000.0);
+        applySavedOverridesLocked(overridesCopy);
+        if (applyImmediately) {
+            report = applyFrameNowLocked(params, overridesCopy, m_animPhase);
+        } else {
+            for (const auto &dev : m_devices)
+                report.previewColors.insert(dev->info().id, dev->info().previewColor.toHex());
+        }
         snapshots.reserve(static_cast<int>(m_devices.size()));
         for (const auto &dev : m_devices)
             snapshots.append(dev->info());
     }
 
     m_deviceSnapshots = std::move(snapshots);
+    m_previewColors = std::move(report.previewColors);
+    m_deviceErrors = std::move(report.deviceErrors);
     m_diagnostics = std::move(scanRes.diagnostics);
     m_scanTimeMs = elapsed;
     m_scanning = false;
     if (m_selectedDeviceIndex > m_deviceSnapshots.size())
         m_selectedDeviceIndex = 0;
 
-    setStatus(tr("%Ln devices ready", "", m_deviceSnapshots.size()));
     emit scanningChanged();
     emit devicesChanged();
+    emit previewColorsChanged();
     emit diagnosticsChanged();
     emit selectedDeviceIndexChanged();
     updateAnimationTimer();
 }
 
-void Backend::flushHardwareSync() {
-    QVector<RgbDeviceInfo> snapshots;
+bool Backend::flushHardwareSync() {
+    const EffectParams params = currentEffectParams();
+    const auto overridesCopy = m_savedOverrides;
+    FrameReport report;
     {
         QMutexLocker lock(&m_hwMutex);
-        applyFrameNowLocked(m_animClock.elapsed() / 1000.0);
-        snapshots.reserve(static_cast<int>(m_devices.size()));
-        for (const auto &dev : m_devices)
-            snapshots.append(dev->info());
+        report = applyFrameNowLocked(params, overridesCopy, m_animPhase);
+        for (int i = 0; i < static_cast<int>(m_devices.size()) && i < m_deviceSnapshots.size(); ++i) {
+            m_deviceSnapshots[i].previewColor = m_devices[static_cast<size_t>(i)]->info().previewColor;
+            m_deviceSnapshots[i].writeOk = m_devices[static_cast<size_t>(i)]->info().writeOk;
+            m_deviceSnapshots[i].lastError = m_devices[static_cast<size_t>(i)]->info().lastError;
+        }
     }
-    m_deviceSnapshots = std::move(snapshots);
-    emit devicesChanged();
+    m_previewColors = std::move(report.previewColors);
+    m_deviceErrors = std::move(report.deviceErrors);
+    emit previewColorsChanged();
+    return report.allSucceeded;
 }
 
 void Backend::scanHardware() {
-    if (m_scanning || m_shuttingDown)
+    if (m_headlessMode) {
+        scanHardwareSync(true);
+        return;
+    }
+    if (m_scanning || m_shuttingDown.load())
         return;
     m_scanning = true;
-    setStatus(tr("Scanning hardware..."));
     emit scanningChanged();
 
+    const EffectParams params = currentEffectParams();
+    const auto overridesCopy = m_savedOverrides;
+    const double phase = m_animPhase;
     auto locker = std::make_shared<QEventLoopLocker>();
-    QMetaObject::invokeMethod(m_worker, [this, locker] {
+
+    QMetaObject::invokeMethod(m_worker, [this, params, overridesCopy, phase, locker] {
         QElapsedTimer timer;
         timer.start();
         auto scanRes = m_scanner->scan();
         const int elapsed = static_cast<int>(timer.elapsed());
 
         QVector<RgbDeviceInfo> snapshots;
+        FrameReport report;
         {
             QMutexLocker lock(&m_hwMutex);
             m_devices = std::move(scanRes.devices);
-            applySavedOverridesLocked();
-            applyFrameNowLocked(m_animClock.elapsed() / 1000.0);
+            report = applyFrameNowLocked(params, overridesCopy, phase);
             snapshots.reserve(static_cast<int>(m_devices.size()));
             for (const auto &dev : m_devices)
                 snapshots.append(dev->info());
         }
 
         auto diagnostics = std::move(scanRes.diagnostics);
-        QMetaObject::invokeMethod(this, [this, snapshots = std::move(snapshots), diagnostics = std::move(diagnostics), elapsed, locker]() mutable {
+        QMetaObject::invokeMethod(this, [this, snapshots = std::move(snapshots),
+                                         report = std::move(report),
+                                         diagnostics = std::move(diagnostics),
+                                         elapsed, locker]() mutable {
             m_deviceSnapshots = std::move(snapshots);
+            m_previewColors = std::move(report.previewColors);
+            m_deviceErrors = std::move(report.deviceErrors);
             m_diagnostics = std::move(diagnostics);
             m_scanTimeMs = elapsed;
             m_scanning = false;
@@ -497,53 +629,70 @@ void Backend::scanHardware() {
                 m_selectedDeviceIndex = 0;
                 emit selectedDeviceIndexChanged();
             }
-            setStatus(tr("%Ln devices ready", "", m_deviceSnapshots.size()));
             emit scanningChanged();
             emit devicesChanged();
+            emit previewColorsChanged();
             emit diagnosticsChanged();
             updateAnimationTimer();
+
+            // Re-push immediately if the user changed state while the scan was running.
+            if (m_pushDirty && !m_shuttingDown.load()) {
+                m_pushDirty = false;
+                scheduleHardwarePush();
+            }
         }, Qt::QueuedConnection);
     }, Qt::QueuedConnection);
 }
 
 void Backend::scheduleHardwarePush() {
-    if (m_shuttingDown || m_scanning || m_pushQueued)
+    if (m_shuttingDown.load() || m_headlessMode)
         return;
+    if (m_scanning || m_pushQueued) {
+        // Coalesce without losing the latest state transition (e.g. Lights Off during an animation frame).
+        m_pushDirty = true;
+        return;
+    }
     m_pushQueued = true;
+    m_pushDirty = false;
 
+    const EffectParams params = currentEffectParams();
+    const auto overridesCopy = m_savedOverrides;
+    const double phase = m_animPhase;
     auto locker = std::make_shared<QEventLoopLocker>();
-    QMetaObject::invokeMethod(m_worker, [this, locker] {
-        QVector<RgbDeviceInfo> snapshots;
+
+    QMetaObject::invokeMethod(m_worker, [this, params, overridesCopy, phase, locker] {
+        FrameReport report;
         {
             QMutexLocker lock(&m_hwMutex);
-            applyFrameNowLocked(m_animClock.elapsed() / 1000.0);
-            snapshots.reserve(static_cast<int>(m_devices.size()));
-            for (const auto &dev : m_devices)
-                snapshots.append(dev->info());
+            report = applyFrameNowLocked(params, overridesCopy, phase);
         }
 
-        QMetaObject::invokeMethod(this, [this, snapshots = std::move(snapshots), locker]() mutable {
+        QMetaObject::invokeMethod(this, [this, report = std::move(report), locker]() mutable {
             m_pushQueued = false;
-            m_deviceSnapshots = std::move(snapshots);
-            emit devicesChanged();
+            m_previewColors = std::move(report.previewColors);
+            m_deviceErrors = std::move(report.deviceErrors);
+            // Emit only previewColorsChanged() so QML ListView delegates & zone SpinBoxes are never rebuilt at 22 FPS.
+            emit previewColorsChanged();
+
+            if (m_pushDirty && !m_shuttingDown.load()) {
+                m_pushDirty = false;
+                scheduleHardwarePush();
+            }
         }, Qt::QueuedConnection);
     }, Qt::QueuedConnection);
 }
 
 void Backend::updateAnimationTimer() {
+    if (m_headlessMode)
+        return;
     if (effectIsAnimated(m_effect) && !m_deviceSnapshots.isEmpty()) {
-        if (!m_animTimer.isActive())
+        if (!m_animTimer.isActive()) {
+            m_phaseClock.restart();
             m_animTimer.start();
+        }
     } else {
         m_animTimer.stop();
     }
-}
-
-void Backend::setStatus(const QString &msg) {
-    if (m_statusText == msg)
-        return;
-    m_statusText = msg;
-    emit statusTextChanged();
 }
 
 void Backend::toggleLights() {
@@ -558,7 +707,7 @@ void Backend::lightsOff() {
     if (m_effect != EffectId::Off)
         m_lastOnEffect = m_effect;
     m_effect = EffectId::Off;
-    saveConfig();
+    scheduleConfigSave();
     emit lightingChanged();
     updateAnimationTimer();
     scheduleHardwarePush();
@@ -574,7 +723,7 @@ void Backend::setEffect(int effectIndex) {
     if (next != EffectId::Off)
         m_lastOnEffect = next;
     m_effect = next;
-    saveConfig();
+    scheduleConfigSave();
     emit lightingChanged();
     updateAnimationTimer();
     scheduleHardwarePush();
@@ -588,21 +737,28 @@ void Backend::setEffectByName(const QString &name) {
 }
 
 void Backend::setPrimaryColor(const QString &hex) {
-    const RgbColor next = RgbColor::fromHex(hex, m_primary);
+    bool ok = false;
+    const RgbColor next = RgbColor::fromHex(hex, m_primary, &ok);
+    if (!ok)
+        return;
     m_primary = next;
     if (m_effect == EffectId::Off || m_effect == EffectId::ThemeSync) {
         m_effect = EffectId::Static;
         m_lastOnEffect = m_effect;
     }
-    saveConfig();
+    scheduleConfigSave();
     emit lightingChanged();
     updateAnimationTimer();
     scheduleHardwarePush();
 }
 
 void Backend::setSecondaryColor(const QString &hex) {
-    m_secondary = RgbColor::fromHex(hex, m_secondary);
-    saveConfig();
+    bool ok = false;
+    const RgbColor next = RgbColor::fromHex(hex, m_secondary, &ok);
+    if (!ok)
+        return;
+    m_secondary = next;
+    scheduleConfigSave();
     emit lightingChanged();
     scheduleHardwarePush();
 }
@@ -612,7 +768,7 @@ void Backend::setBrightness(int percent) {
     if (m_brightness == clamped)
         return;
     m_brightness = clamped;
-    saveConfig();
+    scheduleConfigSave();
     emit lightingChanged();
     scheduleHardwarePush();
 }
@@ -621,8 +777,10 @@ void Backend::setSpeed(int percent) {
     const int clamped = qBound(1, percent, 100);
     if (m_speed == clamped)
         return;
+    // Integrate elapsed time at the previous speed before switching so animation phase never jumps.
+    advanceAnimationPhase();
     m_speed = clamped;
-    saveConfig();
+    scheduleConfigSave();
     emit lightingChanged();
 }
 
@@ -630,18 +788,11 @@ void Backend::setDeviceSync(const QString &deviceId, bool sync) {
     auto &ov = m_savedOverrides[deviceId];
     ov.hasSync = true;
     ov.syncWithGlobal = sync;
-    {
-        QMutexLocker lock(&m_hwMutex);
-        for (auto &dev : m_devices) {
-            if (dev->info().id == deviceId)
-                dev->info().syncWithGlobal = sync;
-        }
-    }
     for (auto &snap : m_deviceSnapshots) {
         if (snap.id == deviceId)
             snap.syncWithGlobal = sync;
     }
-    saveConfig();
+    scheduleConfigSave();
     emit devicesChanged();
     scheduleHardwarePush();
 }
@@ -650,45 +801,40 @@ void Backend::setDeviceEnabled(const QString &deviceId, bool enabled) {
     auto &ov = m_savedOverrides[deviceId];
     ov.hasEnabled = true;
     ov.enabled = enabled;
-    {
-        QMutexLocker lock(&m_hwMutex);
-        for (auto &dev : m_devices) {
-            if (dev->info().id == deviceId)
-                dev->info().enabled = enabled;
-        }
-    }
     for (auto &snap : m_deviceSnapshots) {
         if (snap.id == deviceId)
             snap.enabled = enabled;
     }
-    saveConfig();
+    scheduleConfigSave();
     emit devicesChanged();
     scheduleHardwarePush();
 }
 
 void Backend::setDeviceCustomColor(const QString &deviceId, const QString &hex) {
-    const RgbColor color = RgbColor::fromHex(hex);
+    RgbColor fallback{255, 0, 255};
+    for (const auto &snap : m_deviceSnapshots) {
+        if (snap.id == deviceId) {
+            fallback = snap.customColor;
+            break;
+        }
+    }
+    bool ok = false;
+    const RgbColor color = RgbColor::fromHex(hex, fallback, &ok);
+    if (!ok)
+        return;
+
     auto &ov = m_savedOverrides[deviceId];
     ov.hasCustomColor = true;
     ov.customColor = color;
     ov.hasSync = true;
     ov.syncWithGlobal = false;
-    {
-        QMutexLocker lock(&m_hwMutex);
-        for (auto &dev : m_devices) {
-            if (dev->info().id == deviceId) {
-                dev->info().customColor = color;
-                dev->info().syncWithGlobal = false;
-            }
-        }
-    }
     for (auto &snap : m_deviceSnapshots) {
         if (snap.id == deviceId) {
             snap.customColor = color;
             snap.syncWithGlobal = false;
         }
     }
-    saveConfig();
+    scheduleConfigSave();
     emit devicesChanged();
     scheduleHardwarePush();
 }
@@ -696,26 +842,21 @@ void Backend::setDeviceCustomColor(const QString &deviceId, const QString &hex) 
 void Backend::resizeDeviceZone(const QString &deviceId, int zoneIndex, int newCount) {
     QString zoneId;
     int clamped = newCount;
-    {
-        QMutexLocker lock(&m_hwMutex);
-        for (auto &dev : m_devices) {
-            if (dev->info().id != deviceId)
-                continue;
-            if (!dev->resizeZone(zoneIndex, newCount))
-                return;
-            zoneId = dev->info().zones[zoneIndex].id;
-            clamped = dev->info().zones[zoneIndex].ledCount;
-        }
+    for (auto &snap : m_deviceSnapshots) {
+        if (snap.id != deviceId)
+            continue;
+        if (zoneIndex < 0 || zoneIndex >= snap.zones.size() || !snap.zones[zoneIndex].resizable)
+            return;
+        clamped = qBound(snap.zones[zoneIndex].minLeds, newCount, snap.zones[zoneIndex].maxLeds);
+        snap.zones[zoneIndex].ledCount = clamped;
+        zoneId = snap.zones[zoneIndex].id;
+        break;
     }
     if (zoneId.isEmpty())
         return;
 
     m_savedOverrides[deviceId].zoneSizes.insert(zoneId, clamped);
-    for (auto &snap : m_deviceSnapshots) {
-        if (snap.id == deviceId && zoneIndex >= 0 && zoneIndex < snap.zones.size())
-            snap.zones[zoneIndex].ledCount = clamped;
-    }
-    saveConfig();
+    scheduleConfigSave();
     emit devicesChanged();
     scheduleHardwarePush();
 }
@@ -744,7 +885,7 @@ bool Backend::saveProfile(const QString &name) {
     if (!replaced)
         m_profiles.append(lp);
 
-    saveConfig();
+    scheduleConfigSave();
     emit profilesChanged();
     return true;
 }
@@ -761,7 +902,7 @@ bool Backend::applyProfile(const QString &name) {
         m_secondary = p.secondary;
         m_brightness = p.brightness;
         m_speed = p.speed;
-        saveConfig();
+        scheduleConfigSave();
         emit lightingChanged();
         updateAnimationTimer();
         scheduleHardwarePush();
@@ -775,7 +916,7 @@ bool Backend::deleteProfile(const QString &name) {
     for (int i = 0; i < m_profiles.size(); ++i) {
         if (m_profiles[i].name.compare(clean, Qt::CaseInsensitive) == 0) {
             m_profiles.removeAt(i);
-            saveConfig();
+            scheduleConfigSave();
             emit profilesChanged();
             return true;
         }

@@ -1,29 +1,37 @@
 #include "driver_ene_smbus.h"
 
 #include <algorithm>
+#include <vector>
 
 namespace {
 
 constexpr uint16_t kRegDeviceName = 0x1000;
-constexpr uint16_t kRegColorsDirect = 0x8000;
+constexpr uint16_t kRegConfigLeds02 = 0x1C02;
+constexpr uint16_t kRegConfigLeds03 = 0x1C03;
 constexpr uint16_t kRegDirectMode = 0x8020;
 constexpr uint16_t kRegApply = 0x80A0;
 constexpr uint8_t kCmdSetAddress = 0x00;
 constexpr uint8_t kCmdWriteByte = 0x01;
 constexpr uint8_t kCmdWriteBlock = 0x03;
 constexpr uint8_t kCmdReadByte = 0x81;
+// AMDGPU DCN HW I2C engine caps transactions at 16 bytes; OpenRGB chunks ENE SMBus writes to 3 bytes (1 LED).
+constexpr size_t kMaxEneBlockBytes = 3;
 
 uint16_t swap16(uint16_t v) {
     return static_cast<uint16_t>((v >> 8) | (v << 8));
+}
+
+int readRegisterByte(SmbusPort &port, uint8_t addr, uint16_t reg) {
+    if (!port.writeWordData(addr, kCmdSetAddress, swap16(reg)))
+        return -1;
+    return port.readByteData(addr, kCmdReadByte);
 }
 
 QString readEneDeviceName(SmbusPort &port, uint8_t addr) {
     QByteArray raw;
     raw.reserve(16);
     for (uint16_t i = 0; i < 16; ++i) {
-        if (!port.writeWordData(addr, kCmdSetAddress, swap16(static_cast<uint16_t>(kRegDeviceName + i))))
-            return {};
-        const int b = port.readByteData(addr, kCmdReadByte);
+        const int b = readRegisterByte(port, addr, static_cast<uint16_t>(kRegDeviceName + i));
         if (b < 0)
             return {};
         if (b == 0)
@@ -33,11 +41,31 @@ QString readEneDeviceName(SmbusPort &port, uint8_t addr) {
     return QString::fromLatin1(raw).trimmed();
 }
 
+bool usesLegacy0x8000DirectReg(const QString &sig) {
+    return sig.startsWith("LED-0116", Qt::CaseInsensitive)
+        || sig.startsWith("DIMM_LED-0102", Qt::CaseInsensitive)
+        || sig.startsWith("DIMM_LED-0103", Qt::CaseInsensitive)
+        || sig.startsWith("AUMA0-E8K4-0101", Qt::CaseInsensitive);
+}
+
+bool usesConfigReg1C03(const QString &sig) {
+    static const char *const kSuffixes[] = {
+        "AUMA0-E6K5-0107", "AUMA0-E6K5-1110", "AUMA0-E6K5-1111",
+        "AUMA0-E6K5-1107", "AUMA0-E6K5-0008", "AUMA0-E6K5-1113",
+        "AUMA0-E6K5-1114",
+    };
+    for (const char *s : kSuffixes) {
+        if (sig.compare(QLatin1String(s), Qt::CaseInsensitive) == 0)
+            return true;
+    }
+    return false;
+}
+
 struct KnownAsusGpu {
     uint16_t pciDevice;
     uint16_t subDevice;
     const char *name;
-    int ledCount;
+    int fallbackLedCount;
 };
 
 constexpr KnownAsusGpu kKnownGpus[] = {
@@ -49,8 +77,8 @@ constexpr KnownAsusGpu kKnownGpus[] = {
 
 } // namespace
 
-EneSmbusGpuDevice::EneSmbusGpuDevice(SmbusPort port, uint8_t address, RgbDeviceInfo info)
-    : m_port(std::move(port)), m_addr(address), m_info(std::move(info)) {}
+EneSmbusGpuDevice::EneSmbusGpuDevice(SmbusPort port, uint8_t address, uint16_t directReg, RgbDeviceInfo info)
+    : m_port(std::move(port)), m_addr(address), m_directReg(directReg), m_info(std::move(info)) {}
 
 bool EneSmbusGpuDevice::writeRegisterByte(uint16_t reg, uint8_t value) {
     if (!m_port.writeWordData(m_addr, kCmdSetAddress, swap16(reg)))
@@ -61,11 +89,16 @@ bool EneSmbusGpuDevice::writeRegisterByte(uint16_t reg, uint8_t value) {
 bool EneSmbusGpuDevice::writeRegisterBlock(uint16_t reg, const uint8_t *data, size_t len) {
     size_t offset = 0;
     while (offset < len) {
-        const uint8_t chunk = static_cast<uint8_t>(std::min<size_t>(32, len - offset));
+        const uint8_t chunk = static_cast<uint8_t>(std::min(kMaxEneBlockBytes, len - offset));
         if (!m_port.writeWordData(m_addr, kCmdSetAddress, swap16(static_cast<uint16_t>(reg + offset))))
             return false;
-        if (!m_port.writeBlockData(m_addr, kCmdWriteBlock, data + offset, chunk))
-            return false;
+        if (!m_port.writeBlockData(m_addr, kCmdWriteBlock, data + offset, chunk)) {
+            // Fallback to auto-incrementing byte writes if block write fails on this adapter.
+            for (uint8_t i = 0; i < chunk; ++i) {
+                if (!m_port.writeByteData(m_addr, kCmdWriteByte, data[offset + i]))
+                    return false;
+            }
+        }
         offset += chunk;
     }
     return true;
@@ -80,13 +113,13 @@ bool EneSmbusGpuDevice::applyColors(const QVector<RgbColor> &colors) {
         return true;
 
     if (!m_directInitialized) {
-        // Switch ENE controller into software Direct mode so color registers take effect immediately.
-        if (!writeRegisterByte(kRegDirectMode, 0x01))
+        // Activating ENE Direct mode requires setting 0x8020=0x01 and committing immediately with 0x80A0=0x01.
+        if (!writeRegisterByte(kRegDirectMode, 0x01) || !writeRegisterByte(kRegApply, 0x01))
             return false;
         m_directInitialized = true;
     }
 
-    // ENE SMBus GPU controllers use R-B-G byte order in register block 0x8000.
+    // ENE SMBus GPU controllers use R-B-G wire order in their direct color register block.
     std::vector<uint8_t> payload(static_cast<size_t>(count * 3), 0);
     for (int i = 0; i < count; ++i) {
         const RgbColor c = (i < colors.size()) ? colors[i] : RgbColor{0, 0, 0};
@@ -95,10 +128,8 @@ bool EneSmbusGpuDevice::applyColors(const QVector<RgbColor> &colors) {
         payload[static_cast<size_t>(i * 3 + 2)] = c.g;
     }
 
-    bool ok = writeRegisterBlock(kRegColorsDirect, payload.data(), payload.size());
-    if (ok)
-        ok = writeRegisterByte(kRegApply, 0x01);
-
+    // Direct LED writes take effect immediately without sending 0x80A0.
+    const bool ok = writeRegisterBlock(m_directReg, payload.data(), payload.size());
     if (ok && !colors.isEmpty())
         m_info.previewColor = colors.first();
     return ok;
@@ -108,7 +139,6 @@ void scanEneSmbusDevices(const QVector<I2cAdapterEntry> &i2cAdapters,
                          std::vector<std::unique_ptr<RgbDevice>> &devices,
                          QVector<HardwareDiagnostic> &diagnostics) {
     for (const auto &bus : i2cAdapters) {
-        // Only probe ASUS GPU OEM I2C buses to avoid touching display DDC or motherboard buses.
         if (!bus.name.contains("OEM", Qt::CaseInsensitive) || bus.pciSubVendor != 0x1043)
             continue;
 
@@ -139,10 +169,18 @@ void scanEneSmbusDevices(const QVector<I2cAdapterEntry> &i2cAdapters,
             for (const auto &known : kKnownGpus) {
                 if (known.pciDevice == bus.pciDevice && known.subDevice == bus.pciSubDevice) {
                     gpuName = QString::fromLatin1(known.name);
-                    ledCount = known.ledCount;
+                    ledCount = known.fallbackLedCount;
                     break;
                 }
             }
+
+            // Read actual LED count from ENE hardware config table (0x1C03 or 0x1C02).
+            const uint16_t cfgReg = usesConfigReg1C03(sig) ? kRegConfigLeds03 : kRegConfigLeds02;
+            const int hwCount = readRegisterByte(port, addr, cfgReg);
+            if (hwCount > 0 && hwCount <= 64)
+                ledCount = hwCount;
+
+            const uint16_t directReg = usesLegacy0x8000DirectReg(sig) ? 0x8000 : 0x8100;
 
             RgbDeviceInfo info;
             info.id = QStringLiteral("ene_gpu:%1:%2:0x%3")
@@ -165,7 +203,7 @@ void scanEneSmbusDevices(const QVector<I2cAdapterEntry> &i2cAdapters,
                 false,
             });
 
-            devices.push_back(std::make_unique<EneSmbusGpuDevice>(std::move(port), addr, std::move(info)));
+            devices.push_back(std::make_unique<EneSmbusGpuDevice>(std::move(port), addr, directReg, std::move(info)));
             break;
         }
     }

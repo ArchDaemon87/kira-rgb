@@ -25,7 +25,7 @@ bool isLegacyOpenRgbRunning() {
         QFile comm("/proc/" + pid + "/comm");
         if (comm.open(QIODevice::ReadOnly | QIODevice::Text)) {
             const QString name = QString::fromUtf8(comm.readAll()).trimmed();
-            if (name == "openrgb")
+            if (name.compare(QStringLiteral("openrgb"), Qt::CaseInsensitive) == 0)
                 return true;
         }
     }

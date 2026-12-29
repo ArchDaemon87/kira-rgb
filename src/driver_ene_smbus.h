@@ -9,7 +9,7 @@
 
 class EneSmbusGpuDevice : public RgbDevice {
 public:
-    EneSmbusGpuDevice(SmbusPort port, uint8_t address, RgbDeviceInfo info);
+    EneSmbusGpuDevice(SmbusPort port, uint8_t address, uint16_t directReg, RgbDeviceInfo info);
     ~EneSmbusGpuDevice() override = default;
 
     RgbDeviceInfo &info() override { return m_info; }
@@ -23,6 +23,7 @@ private:
 
     SmbusPort m_port;
     uint8_t m_addr = 0;
+    uint16_t m_directReg = 0x8100;
     RgbDeviceInfo m_info;
     bool m_directInitialized = false;
 };
