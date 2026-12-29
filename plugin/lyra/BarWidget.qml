@@ -13,7 +13,7 @@ BarWidget {
   implicitHeight: button.implicitHeight
 
   readonly property string home: Quickshell.env("HOME") || ""
-  readonly property string lyraBin: root.home + "/.local/bin/lyra"
+  readonly property string lyraBin: "lyra"
   readonly property int chipRadius: Math.min(4, Style.cornerRadius)
   readonly property color onAccentColor: {
     var c = Commons.Color.accent

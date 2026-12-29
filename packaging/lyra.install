@@ -1,0 +1,34 @@
+post_install() {
+  if command -v udevadm >/dev/null 2>&1; then
+    udevadm control --reload-rules 2>/dev/null || true
+    udevadm trigger --subsystem-match=hidraw --subsystem-match=i2c-dev 2>/dev/null || true
+  fi
+  if command -v modprobe >/dev/null 2>&1; then
+    modprobe i2c-dev 2>/dev/null || true
+  fi
+
+  cat <<'EOF'
+==> Lyra installed.
+  - Enable the background lighting daemon:
+      systemctl --user enable --now lyra.service
+  - Optional Omarchy top bar applet:
+      cp -r /usr/share/lyra/plugin/lyra ~/.config/omarchy/plugins/$(whoami).lyra
+      sed -i "s/local\.lyra/$(whoami).lyra/g" \
+        ~/.config/omarchy/plugins/$(whoami).lyra/manifest.json \
+        ~/.config/omarchy/plugins/$(whoami).lyra/BarWidget.qml
+      omarchy bar put $(whoami).lyra --section right
+  - If I2C/HID permissions do not take effect immediately, log out and back in.
+EOF
+}
+
+post_upgrade() {
+  if command -v udevadm >/dev/null 2>&1; then
+    udevadm control --reload-rules 2>/dev/null || true
+    udevadm trigger --subsystem-match=hidraw --subsystem-match=i2c-dev 2>/dev/null || true
+  fi
+
+  cat <<'EOF'
+==> Lyra upgraded. If the daemon is running, restart it with:
+      systemctl --user try-restart lyra.service
+EOF
+}

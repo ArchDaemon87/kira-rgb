@@ -4,7 +4,7 @@ After=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=%h/.local/bin/lyra daemon
+ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/lyra daemon
 Restart=on-failure
 RestartSec=2
 

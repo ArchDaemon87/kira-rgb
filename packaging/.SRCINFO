@@ -1,0 +1,24 @@
+pkgbase = lyra
+	pkgdesc = Modern, Linux-native RGB lighting controller for Omarchy
+	pkgver = 0.1.0beta
+	pkgrel = 1
+	url = https://github.com/ArchDaemon87/lyra
+	install = lyra.install
+	arch = x86_64
+	arch = aarch64
+	license = MIT
+	makedepends = cmake
+	makedepends = gcc
+	makedepends = git
+	makedepends = make
+	depends = hicolor-icon-theme
+	depends = qt6-base
+	depends = qt6-declarative
+	depends = qt6-svg
+	depends = qt6-wayland
+	optdepends = i2c-tools: manual I2C/SMBus inspection tools
+	options = !debug
+	source = lyra::git+https://github.com/ArchDaemon87/lyra.git#tag=v0.1.0-beta
+	sha256sums = SKIP
+
+pkgname = lyra

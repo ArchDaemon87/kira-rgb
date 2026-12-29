@@ -53,25 +53,51 @@ lyra profile "Synthwave"                     # Apply a saved profile
 lyra profile delete "Night"                  # Delete a saved profile
 ```
 
-## Build, Install & Background Service
+## Install on Arch Linux / Omarchy (Pacman)
+
+### Option 1: Prebuilt Pacman package (fastest)
+
+```bash
+sudo pacman -U https://github.com/ArchDaemon87/lyra/releases/download/v0.1.0-beta/lyra-0.1.0beta-1-x86_64.pkg.tar.zst
+systemctl --user enable --now lyra.service
+```
+
+This installs `/usr/bin/lyra`, the desktop launcher entry and icon, the `lyra.service` systemd user unit, udev rules (`60-lyra.rules`), `i2c-dev` module loading (`lyra.conf`), and the Omarchy bar plugin under `/usr/share/lyra/plugin/lyra`.
+
+### Option 2: Build the Pacman package from source
+
+```bash
+git clone https://github.com/ArchDaemon87/lyra.git
+cd lyra/packaging
+makepkg -si
+systemctl --user enable --now lyra.service
+```
+
+## Build from Source (Local Dev)
 
 ```bash
 ./bin/build
 ./bin/test -V
-cmake --install build --prefix ~/.local
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=~/.local
+cmake --build build -j"$(nproc)"
+cmake --install build
 
 # Enable the background lighting daemon (~7 MB RAM, live theme sync + animations)
 mkdir -p ~/.config/systemd/user
-cp share/lyra.service ~/.config/systemd/user/lyra.service
+cp build/lyra.service ~/.config/systemd/user/lyra.service
 systemctl --user daemon-reload
 systemctl --user enable --now lyra.service
 ```
 
 ## Omarchy Top Bar Applet
 
-Copy the included shell plugin into `~/.config/omarchy/plugins/<username>.lyra/` (updating `id` in `manifest.json` and `moduleName` in `BarWidget.qml` to match `<username>.lyra`), then add it to your bar:
+Copy the included shell plugin (from `/usr/share/lyra/plugin/lyra` when installed via Pacman, or `plugin/lyra` from the repo) into `~/.config/omarchy/plugins/<username>.lyra/` (updating `id` in `manifest.json` and `moduleName` in `BarWidget.qml` to match `<username>.lyra`), then add it to your bar:
 
 ```bash
+cp -r /usr/share/lyra/plugin/lyra ~/.config/omarchy/plugins/$(whoami).lyra
+sed -i "s/local\.lyra/$(whoami).lyra/g" \
+  ~/.config/omarchy/plugins/$(whoami).lyra/manifest.json \
+  ~/.config/omarchy/plugins/$(whoami).lyra/BarWidget.qml
 omarchy plugin validate ~/.config/omarchy/plugins/$(whoami).lyra
 omarchy bar put $(whoami).lyra --section right
 ```

@@ -1,0 +1,18 @@
+# Lyra RGB lighting controller udev rules
+# Grants active local desktop sessions (uaccess) access to supported USB HID and SMBus/I2C RGB hardware.
+
+# I2C/SMBus adapters (DDR4/DDR5 RGB RAM & SMBus GPU RGB controllers)
+KERNEL=="i2c-[0-9]*", TAG+="uaccess"
+
+# ASUS Aura USB motherboard controllers
+SUBSYSTEMS=="usb|hidraw", ATTRS{idVendor}=="0b05", ATTRS{idProduct}=="18f3", TAG+="uaccess"
+SUBSYSTEMS=="usb|hidraw", ATTRS{idVendor}=="0b05", ATTRS{idProduct}=="19af", TAG+="uaccess"
+SUBSYSTEMS=="usb|hidraw", ATTRS{idVendor}=="0b05", ATTRS{idProduct}=="1939", TAG+="uaccess"
+
+# Corsair Commander Core / Core XT / ST controllers
+SUBSYSTEMS=="usb|hidraw", ATTRS{idVendor}=="1b1c", ATTRS{idProduct}=="0c1c", TAG+="uaccess"
+SUBSYSTEMS=="usb|hidraw", ATTRS{idVendor}=="1b1c", ATTRS{idProduct}=="0c2a", TAG+="uaccess"
+SUBSYSTEMS=="usb|hidraw", ATTRS{idVendor}=="1b1c", ATTRS{idProduct}=="0c32", TAG+="uaccess"
+
+# Lian Li UNI Hub SL controllers
+SUBSYSTEMS=="usb|hidraw", ATTRS{idVendor}=="0cf2", ATTRS{idProduct}=="a100", TAG+="uaccess"

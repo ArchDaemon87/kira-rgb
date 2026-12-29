@@ -34,7 +34,12 @@ set_tests_properties(lyra_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen
 # `cmake --install build --prefix ~/.local` puts the app in the launcher
 # before it is packaged; a package installs the same files under /usr.
 include(GNUInstallDirs)
+configure_file(share/lyra.service.in ${CMAKE_CURRENT_BINARY_DIR}/lyra.service @ONLY)
 install(TARGETS lyra RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES share/lyra.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES share/lyra.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/lyra)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/lyra.service DESTINATION lib/systemd/user)
+install(FILES share/60-lyra.rules DESTINATION lib/udev/rules.d)
+install(FILES share/lyra-modules.conf DESTINATION lib/modules-load.d RENAME lyra.conf)
+install(DIRECTORY plugin/lyra DESTINATION ${CMAKE_INSTALL_DATADIR}/lyra/plugin)
