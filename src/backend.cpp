@@ -223,7 +223,7 @@ Backend::Backend(Theme *theme,
         });
     }
 
-    // In real GUI mode, attach to a running `lyra daemon` when available to avoid bus contention.
+    // In real GUI mode, attach to a running `kira-rgb daemon` when available to avoid bus contention.
     if (enableDaemonClient && !m_headlessMode && !m_dryRun && configDirOverride.isEmpty()) {
         if (tryConnectDaemon())
             return;

@@ -12,14 +12,14 @@
 QString defaultDaemonSocketPath() {
     const QString runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
     if (!runtime.isEmpty())
-        return runtime + QStringLiteral("/lyra.sock");
-    return QStringLiteral("/tmp/lyra-%1.sock").arg(static_cast<qulonglong>(::getuid()));
+        return runtime + QStringLiteral("/kira-rgb.sock");
+    return QStringLiteral("/tmp/kira-rgb-%1.sock").arg(static_cast<qulonglong>(::getuid()));
 }
 
 QString defaultStatusFilePath() {
     const QString stateHome = qEnvironmentVariable("XDG_STATE_HOME");
     const QString base = stateHome.isEmpty() ? (QDir::homePath() + QStringLiteral("/.local/state")) : stateHome;
-    return base + QStringLiteral("/lyra/status.json");
+    return base + QStringLiteral("/kira-rgb/status.json");
 }
 
 bool daemonSendRequest(const QString &socketPath,
@@ -90,7 +90,7 @@ bool DaemonServer::start(QString *errorOut) {
     if (QFile::exists(m_socketPath)) {
         if (daemonSendRequest(m_socketPath, QJsonObject{{QStringLiteral("cmd"), QStringLiteral("ping")}}, &probeResp, nullptr, 300)) {
             if (errorOut)
-                *errorOut = QStringLiteral("Another Lyra daemon is already running at %1").arg(m_socketPath);
+                *errorOut = QStringLiteral("Another Kira-RGB daemon is already running at %1").arg(m_socketPath);
             return false;
         }
         QLocalServer::removeServer(m_socketPath);

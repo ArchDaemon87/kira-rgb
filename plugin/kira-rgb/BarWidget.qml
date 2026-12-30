@@ -8,12 +8,12 @@ import qs.Ui
 
 BarWidget {
   id: root
-  moduleName: "local.lyra"
+  moduleName: "local.kira-rgb"
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
   readonly property string home: Quickshell.env("HOME") || ""
-  readonly property string lyraBin: "lyra"
+  readonly property string kiraBin: "kira-rgb"
   readonly property int chipRadius: Math.min(4, Style.cornerRadius)
   readonly property color onAccentColor: {
     var c = Commons.Color.accent
@@ -103,17 +103,17 @@ BarWidget {
     }
   }
 
-  function runLyra(args) {
+  function runKira(args) {
     if (cmdProc.running)
       cmdProc.running = false
-    cmdProc.command = [root.lyraBin].concat(args)
+    cmdProc.command = [root.kiraBin].concat(args)
     cmdProc.running = true
   }
 
   function openStudio() {
     root.popupOpen = false
     if (!guiProc.running) {
-      guiProc.command = [root.lyraBin, "open"]
+      guiProc.command = [root.kiraBin, "open"]
       guiProc.running = true
     }
   }
@@ -122,7 +122,7 @@ BarWidget {
 
   FileView {
     id: statusFile
-    path: root.home + "/.local/state/lyra/status.json"
+    path: root.home + "/.local/state/kira-rgb/status.json"
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
@@ -131,13 +131,13 @@ BarWidget {
 
   Process {
     id: cmdProc
-    command: [root.lyraBin, "status"]
+    command: [root.kiraBin, "status"]
     onExited: statusFile.reload()
   }
 
   Process {
     id: guiProc
-    command: [root.lyraBin, "open"]
+    command: [root.kiraBin, "open"]
   }
 
   BarIconButton {
@@ -151,7 +151,7 @@ BarWidget {
                  : strings.t("tooltip.off")
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.RightButton) {
-        root.runLyra(["toggle"])
+        root.runKira(["toggle"])
       } else if (mouseButton === Qt.MiddleButton) {
         root.openStudio()
       } else {
@@ -164,7 +164,7 @@ BarWidget {
       var nextVal = Math.max(0, Math.min(100, root.brightness + step))
       if (nextVal !== root.brightness) {
         root.brightness = nextVal
-        root.runLyra(["brightness", String(nextVal)])
+        root.runKira(["brightness", String(nextVal)])
       }
     }
   }
@@ -203,7 +203,7 @@ BarWidget {
 
           Text {
             textFormat: Text.PlainText
-            text: "Lyra"
+            text: "Kira-RGB"
             color: Commons.Color.popups.text
             font.family: Style.font.family
             font.pixelSize: Style.font.subtitle
@@ -244,7 +244,7 @@ BarWidget {
 
           MouseArea {
             anchors.fill: parent
-            onClicked: root.runLyra(["toggle"])
+            onClicked: root.runKira(["toggle"])
           }
         }
       }
@@ -281,7 +281,7 @@ BarWidget {
 
             MouseArea {
               anchors.fill: parent
-              onClicked: root.runLyra(modelData.cmd)
+              onClicked: root.runKira(modelData.cmd)
             }
           }
         }
@@ -341,7 +341,7 @@ BarWidget {
 
               MouseArea {
                 anchors.fill: parent
-                onClicked: root.runLyra(["effect", modelData.key, "--theme-colors"])
+                onClicked: root.runKira(["effect", modelData.key, "--theme-colors"])
               }
             }
           }
@@ -402,7 +402,7 @@ BarWidget {
                 anchors.fill: parent
                 onClicked: {
                   root.brightness = modelData
-                  root.runLyra(["brightness", String(modelData)])
+                  root.runKira(["brightness", String(modelData)])
                 }
               }
             }
@@ -471,13 +471,13 @@ BarWidget {
 
             MouseArea {
               anchors.fill: parent
-              onClicked: root.runLyra(["device", modelData.id, modelData.devEnabled ? "--disable" : "--enable"])
+              onClicked: root.runKira(["device", modelData.id, modelData.devEnabled ? "--disable" : "--enable"])
             }
           }
         }
       }
 
-      // Open full Lyra Studio button
+      // Open full Kira-RGB Studio button
       Rectangle {
         width: parent.width
         height: Style.space(32)

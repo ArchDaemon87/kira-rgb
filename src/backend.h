@@ -245,7 +245,7 @@ private:
     bool m_headlessMode = false;
     bool m_dryRun = false;
 
-    // Optional live daemon client (used by GUI when `lyra daemon` is running).
+    // Optional live daemon client (used by GUI when `kira-rgb daemon` is running).
     bool m_remoteMode = false;
     QLocalSocket *m_remoteSocket = nullptr;
     QByteArray m_remoteBuffer;

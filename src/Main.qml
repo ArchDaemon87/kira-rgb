@@ -10,7 +10,7 @@ ApplicationWindow {
     minimumWidth: 780
     minimumHeight: 540
     visible: true
-    title: "Lyra"
+    title: "Kira-RGB"
     color: theme.background
 
     Material.theme: theme.light ? Material.Light : Material.Dark
@@ -262,7 +262,7 @@ ApplicationWindow {
                     }
 
                     Label {
-                        text: "Lyra"
+                        text: "Kira-RGB"
                         font.pixelSize: 18
                         font.weight: Font.DemiBold
                     }

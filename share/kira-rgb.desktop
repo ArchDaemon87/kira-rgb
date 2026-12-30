@@ -1,11 +1,11 @@
 [Desktop Entry]
 Type=Application
-Name=Lyra
-Name[da]=Lyra
+Name=Kira-RGB
+Name[da]=Kira-RGB
 Comment=Modern RGB lighting control with automatic hardware setup and Omarchy theme sync
 Comment[da]=Moderne RGB-lysstyring med automatisk hardwareopsætning og Omarchy-temasynkronisering
-Exec=lyra open
-Icon=lyra
+Exec=kira-rgb open
+Icon=kira-rgb
 Terminal=false
 Categories=Utility;HardwareSettings;
-StartupWMClass=lyra
+StartupWMClass=kira-rgb

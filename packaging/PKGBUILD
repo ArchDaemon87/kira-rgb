@@ -1,12 +1,12 @@
-# Maintainer: ArchDaemon87 <https://github.com/ArchDaemon87/lyra>
+# Maintainer: ArchDaemon87 <https://github.com/ArchDaemon87/kira-rgb>
 
-pkgname=lyra
+pkgname=kira-rgb
 pkgver=0.1.0beta
 _tag=v0.1.0-beta
 pkgrel=1
 pkgdesc='Modern, Linux-native RGB lighting controller for Omarchy'
 arch=('x86_64' 'aarch64')
-url='https://github.com/ArchDaemon87/lyra'
+url='https://github.com/ArchDaemon87/kira-rgb'
 license=('MIT')
 options=('!debug')
 depends=(
@@ -25,7 +25,7 @@ makedepends=(
 optdepends=(
   'i2c-tools: manual I2C/SMBus inspection tools'
 )
-install=lyra.install
+install=kira-rgb.install
 source=("$pkgname::git+$url.git#tag=$_tag")
 sha256sums=('SKIP')
 

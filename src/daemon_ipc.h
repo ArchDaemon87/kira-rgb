@@ -9,7 +9,7 @@
 
 class Backend;
 
-// Runtime UNIX domain socket used by `lyra daemon` for zero-contention IPC.
+// Runtime UNIX domain socket used by `kira-rgb daemon` for zero-contention IPC.
 QString defaultDaemonSocketPath();
 
 // State file watched by the Omarchy top bar applet (reactive FileView, zero polling).
@@ -22,7 +22,7 @@ bool daemonSendRequest(const QString &socketPath,
                        QString *errorOut = nullptr,
                        int timeoutMs = 4000);
 
-// Lightweight JSON-over-QLocalServer hosted by `lyra daemon`.
+// Lightweight JSON-over-QLocalServer hosted by `kira-rgb daemon`.
 class DaemonServer : public QObject {
     Q_OBJECT
 

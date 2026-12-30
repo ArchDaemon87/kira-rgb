@@ -16,26 +16,26 @@
 namespace {
 
 void printUsage(QTextStream &out) {
-    out << "Lyra " << QCoreApplication::applicationVersion()
+    out << "Kira-RGB " << QCoreApplication::applicationVersion()
         << " — Modern Omarchy RGB lighting controller\n\n"
         << "Usage:\n"
-        << "  lyra [open]                                  Open the graphical window\n"
-        << "  lyra daemon                                  Run background lighting daemon & IPC service\n"
-        << "  lyra scan [--json]                           Scan and inspect RGB hardware\n"
-        << "  lyra status [--json]                         Show current lighting state and devices\n"
-        << "  lyra symphony [--brightness N] [--json]      Multi-color Omarchy Theme Symphony across components\n"
-        << "  lyra theme [--brightness N] [--json]         Solid Omarchy desktop theme accent across all devices\n"
-        << "  lyra off [--json]                            Turn all RGB lighting off\n"
-        << "  lyra toggle [--json]                         Toggle Lights Off / On\n"
-        << "  lyra restore [--json]                        Re-apply saved lighting state to all devices\n"
-        << "  lyra brightness <0-100> [--json]             Set global brightness percentage\n"
-        << "  lyra color <hex> [--device <name>] [--brightness N] [--json]\n"
-        << "  lyra effect <name> [--theme-colors|--color <hex>] [--color2 <hex>] [--brightness N] [--speed N] [--json]\n"
-        << "  lyra device <name> [--effect <name>] [--role accent|secondary|tertiary|palette]\n"
-        << "                     [--color <hex>] [--color2 <hex>] [--speed N]\n"
-        << "                     [--enable|--disable] [--sync|--custom] [--apply-category] [--json]\n"
-        << "  lyra profile [list | save <name> | delete <name> | <name>] [--json]\n"
-        << "  lyra --version | --help                      Show version or help\n\n"
+        << "  kira-rgb [open]                                  Open the graphical window\n"
+        << "  kira-rgb daemon                                  Run background lighting daemon & IPC service\n"
+        << "  kira-rgb scan [--json]                           Scan and inspect RGB hardware\n"
+        << "  kira-rgb status [--json]                         Show current lighting state and devices\n"
+        << "  kira-rgb symphony [--brightness N] [--json]      Multi-color Omarchy Theme Symphony across components\n"
+        << "  kira-rgb theme [--brightness N] [--json]         Solid Omarchy desktop theme accent across all devices\n"
+        << "  kira-rgb off [--json]                            Turn all RGB lighting off\n"
+        << "  kira-rgb toggle [--json]                         Toggle Lights Off / On\n"
+        << "  kira-rgb restore [--json]                        Re-apply saved lighting state to all devices\n"
+        << "  kira-rgb brightness <0-100> [--json]             Set global brightness percentage\n"
+        << "  kira-rgb color <hex> [--device <name>] [--brightness N] [--json]\n"
+        << "  kira-rgb effect <name> [--theme-colors|--color <hex>] [--color2 <hex>] [--brightness N] [--speed N] [--json]\n"
+        << "  kira-rgb device <name> [--effect <name>] [--role accent|secondary|tertiary|palette]\n"
+        << "                         [--color <hex>] [--color2 <hex>] [--speed N]\n"
+        << "                         [--enable|--disable] [--sync|--custom] [--apply-category] [--json]\n"
+        << "  kira-rgb profile [list | save <name> | delete <name> | <name>] [--json]\n"
+        << "  kira-rgb --version | --help                      Show version or help\n\n"
         << "Effects:\n"
         << "  off, symphony, theme, static, breathing, gradient, comet, rain,\n"
         << "  starry, aurora, visor, marquee, runway, shift, plasma, rainbow, spectrum\n";
@@ -103,7 +103,7 @@ bool isHeadlessCliInvocation(int argc, char *argv[]) {
     if (argc <= 1)
         return false;
     const QString first = QString::fromLocal8Bit(argv[1]).trimmed();
-    // Only bare `lyra`, `lyra open`, or `--gui` launch the graphical window.
+    // Only bare `kira-rgb`, `kira-rgb open`, or `--gui` launch the graphical window.
     if (first == "open" || first == "--gui")
         return false;
     return true;
@@ -167,7 +167,7 @@ int runCli(const QStringList &args,
             printUsage(outStream);
             return finalize(0);
         } else if (a == "-v" || a == "--version" || a == "version") {
-            outStream << "lyra " << QCoreApplication::applicationVersion() << "\n";
+            outStream << "kira-rgb " << QCoreApplication::applicationVersion() << "\n";
             return finalize(0);
         } else if (a.startsWith("--")) {
             const int eq = a.indexOf('=');
@@ -280,7 +280,7 @@ int runCli(const QStringList &args,
         hasBrightness = true;
     } else if (cmd == "color") {
         if (pos.size() < 2) {
-            errStream << "Error: color requires a hex value (e.g. lyra color #FF00FF)\n";
+            errStream << "Error: color requires a hex value (e.g. kira-rgb color #FF00FF)\n";
             return finalize(1);
         }
         if (!validateHex(pos[1], QStringLiteral("color")))
@@ -314,7 +314,7 @@ int runCli(const QStringList &args,
     }
 
     // Fast path: if the real daemon is running (and we are not inside an isolated unit test),
-    // dispatch over $XDG_RUNTIME_DIR/lyra.sock for <5 ms zero-contention control.
+    // dispatch over $XDG_RUNTIME_DIR/kira-rgb.sock for <5 ms zero-contention control.
     const bool allowDaemon = (!scannerOverride && configDirOverride.isEmpty());
     QJsonObject daemonState;
     if (allowDaemon

@@ -8,15 +8,15 @@ post_install() {
   fi
 
   cat <<'EOF'
-==> Lyra installed.
+==> Kira-RGB installed.
   - Enable the background lighting daemon:
-      systemctl --user enable --now lyra.service
+      systemctl --user enable --now kira-rgb.service
   - Optional Omarchy top bar applet:
-      cp -r /usr/share/lyra/plugin/lyra ~/.config/omarchy/plugins/$(whoami).lyra
-      sed -i "s/local\.lyra/$(whoami).lyra/g" \
-        ~/.config/omarchy/plugins/$(whoami).lyra/manifest.json \
-        ~/.config/omarchy/plugins/$(whoami).lyra/BarWidget.qml
-      omarchy bar put $(whoami).lyra --section right
+      cp -r /usr/share/kira-rgb/plugin/kira-rgb ~/.config/omarchy/plugins/$(whoami).kira-rgb
+      sed -i "s/local\.kira-rgb/$(whoami).kira-rgb/g" \
+        ~/.config/omarchy/plugins/$(whoami).kira-rgb/manifest.json \
+        ~/.config/omarchy/plugins/$(whoami).kira-rgb/BarWidget.qml
+      omarchy bar put $(whoami).kira-rgb --section right
   - If I2C/HID permissions do not take effect immediately, log out and back in.
 EOF
 }
@@ -28,7 +28,7 @@ post_upgrade() {
   fi
 
   cat <<'EOF'
-==> Lyra upgraded. If the daemon is running, restart it with:
-      systemctl --user try-restart lyra.service
+==> Kira-RGB upgraded. If the daemon is running, restart it with:
+      systemctl --user try-restart kira-rgb.service
 EOF
 }

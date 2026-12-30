@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
-  "id": "local.lyra",
-  "name": "Lyra",
+  "id": "local.kira-rgb",
+  "name": "Kira-RGB",
   "version": "1.0.0",
   "author": "ArchDaemon87",
   "description": "Control PC RGB lighting, live theme sync, effects, and brightness from the bar",
   "kinds": ["bar-widget"],
   "entryPoints": { "barWidget": "BarWidget.qml" },
   "barWidget": {
-    "displayName": "Lyra",
+    "displayName": "Kira-RGB",
     "description": "Control PC RGB lighting, live theme sync, effects, and brightness from the bar",
     "category": "Tools",
     "allowMultiple": false,

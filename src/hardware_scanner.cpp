@@ -51,7 +51,7 @@ HardwareScanner::ScanResult LinuxHardwareScanner::scan() {
             QStringLiteral("warning"),
             QStringLiteral("Legacy OpenRGB"),
             QStringLiteral("An older OpenRGB process is running in the background and may compete for HID/SMBus controllers."),
-            QStringLiteral("Stop the legacy OpenRGB tray app once you switch to Lyra."),
+            QStringLiteral("Stop the legacy OpenRGB tray app once you switch to Kira-RGB."),
         });
     }
 

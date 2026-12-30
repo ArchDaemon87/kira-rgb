@@ -78,7 +78,7 @@ void scanSysfsLedDevices(std::vector<std::unique_ptr<RgbDevice>> &devices,
                 QStringLiteral("info"),
                 name,
                 QStringLiteral("Linux multicolor LED found at %1 (not writable by user)").arg(dirPath),
-                QStringLiteral("Add a udev rule granting write permission if you want Lyra to control it."),
+                QStringLiteral("Add a udev rule granting write permission if you want Kira-RGB to control it."),
             });
             continue;
         }

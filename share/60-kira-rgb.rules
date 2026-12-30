@@ -1,4 +1,4 @@
-# Lyra RGB lighting controller udev rules
+# Kira-RGB lighting controller udev rules
 # Grants active local desktop sessions (uaccess) access to supported USB HID and SMBus/I2C RGB hardware.
 
 # I2C/SMBus adapters (DDR4/DDR5 RGB DRAM & SMBus GPU RGB controllers)

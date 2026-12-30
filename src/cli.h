@@ -6,10 +6,10 @@
 #include <QStringList>
 #include <memory>
 
-// Returns true for `lyra daemon` (persistent background lighting & IPC service).
+// Returns true for `kira-rgb daemon` (persistent background lighting & IPC service).
 bool isDaemonInvocation(int argc, char *argv[]);
 
-// Returns true for any invocation that should run headlessly (everything except bare `lyra` or `lyra open`).
+// Returns true for any invocation that should run headlessly (everything except bare `kira-rgb` or `kira-rgb open`).
 bool isHeadlessCliInvocation(int argc, char *argv[]);
 
 // Executes the headless CLI command. Accepts optional scanner/configDir overrides for unit testing.

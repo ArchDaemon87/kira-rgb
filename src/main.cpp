@@ -1,4 +1,4 @@
-// Lyra — Modern Linux-native RGB lighting controller for Omarchy.
+// Kira-RGB — Modern Linux-native RGB lighting controller for Omarchy.
 
 #include <QGuiApplication>
 #include <QIcon>
@@ -115,7 +115,7 @@ int main(int argc, char *argv[]) {
         qputenv("QT_QPA_PLATFORM", "offscreen");
 
     QGuiApplication app(argc, argv);
-    app.setApplicationName("lyra");
+    app.setApplicationName("kira-rgb");
     app.setApplicationVersion("0.1.0-beta");
 
     if (daemonMode) {
@@ -132,7 +132,7 @@ int main(int argc, char *argv[]) {
         DaemonServer server(&backend);
         QString startErr;
         if (!server.start(&startErr)) {
-            QTextStream(stderr) << "Error: failed to start Lyra daemon: " << startErr << "\n";
+            QTextStream(stderr) << "Error: failed to start Kira-RGB daemon: " << startErr << "\n";
             return 1;
         }
 
@@ -152,11 +152,11 @@ int main(int argc, char *argv[]) {
     if (headless)
         return runCli(app.arguments());
 
-    // Matches the window to lyra.desktop, so the compositor (Wayland app_id)
+    // Matches the window to kira-rgb.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon. The compiled-in copy covers
     // a run from build/, and needs qt6-svg's icon engine.
-    app.setDesktopFileName("lyra");
-    app.setWindowIcon(QIcon::fromTheme("lyra", QIcon(":/lyra.svg")));
+    app.setDesktopFileName("kira-rgb");
+    app.setWindowIcon(QIcon::fromTheme("kira-rgb", QIcon(":/kira-rgb.svg")));
 
     QQuickStyle::setStyle("Material");
 

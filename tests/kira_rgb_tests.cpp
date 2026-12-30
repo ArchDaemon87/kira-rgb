@@ -294,7 +294,7 @@ private:
 
 } // namespace
 
-class LyraTests : public QObject {
+class KiraRgbTests : public QObject {
     Q_OBJECT
 
 private slots:
@@ -480,7 +480,7 @@ private slots:
         QVERIFY(foundCustom);
 
         // DaemonServer JSON-RPC round-trip over a temp UNIX socket (run client off main thread so server event loop runs).
-        const QString sockPath = sockDir.path() + "/lyra-test.sock";
+        const QString sockPath = sockDir.path() + "/kira-rgb-test.sock";
         DaemonServer server(&reloaded, sockPath);
         QString startErr;
         QVERIFY2(server.start(&startErr), qPrintable(startErr));
@@ -645,7 +645,7 @@ private slots:
     }
 
     void cliHeadlessCommandsAndValidation() {
-        char prog[] = "lyra";
+        char prog[] = "kira-rgb";
         char openArg[] = "open";
         char scanArg[] = "scan";
         char helpArg[] = "--help";
@@ -668,13 +668,13 @@ private slots:
         QString out, err;
 
         // scan --json
-        QCOMPARE(runCli({"lyra", "scan", "--json"}, std::make_unique<FakeScanner>(log), cfgDir.path(), &out, &err), 0);
+        QCOMPARE(runCli({"kira-rgb", "scan", "--json"}, std::make_unique<FakeScanner>(log), cfgDir.path(), &out, &err), 0);
         const auto scanDoc = QJsonDocument::fromJson(out.toUtf8()).object();
         QCOMPARE(scanDoc.value("devices").toArray().size(), 2);
         QCOMPARE(scanDoc.value("totalLeds").toInt(), 265);
 
         // color with --flag=value syntax
-        QCOMPARE(runCli({"lyra", "color", "#00FF88", "--brightness=80", "--json"},
+        QCOMPARE(runCli({"kira-rgb", "color", "#00FF88", "--brightness=80", "--json"},
                         std::make_unique<FakeScanner>(log), cfgDir.path(), &out, &err),
                  0);
         const auto colorDoc = QJsonDocument::fromJson(out.toUtf8()).object();
@@ -682,28 +682,28 @@ private slots:
         QCOMPARE(colorDoc.value("brightness").toInt(), 80);
 
         // per-device target (custom color + device subcommand with effect/role)
-        QCOMPARE(runCli({"lyra", "color", "#112233", "--device", "Lian Li", "--json"},
+        QCOMPARE(runCli({"kira-rgb", "color", "#112233", "--device", "Lian Li", "--json"},
                         std::make_unique<FakeScanner>(log), cfgDir.path(), &out, &err),
                  0);
         QCOMPARE(log->lastFrame("lianli:6243168001")[0], (RgbColor{0x0D, 0x1B, 0x28})); // 80% brightness of #112233
 
-        QCOMPARE(runCli({"lyra", "device", "Lian Li", "--effect", "comet", "--role", "secondary", "--json"},
+        QCOMPARE(runCli({"kira-rgb", "device", "Lian Li", "--effect", "comet", "--role", "secondary", "--json"},
                         std::make_unique<FakeScanner>(log), cfgDir.path(), &out, &err),
                  0);
-        QCOMPARE(runCli({"lyra", "symphony", "--brightness", "90", "--json"},
+        QCOMPARE(runCli({"kira-rgb", "symphony", "--brightness", "90", "--json"},
                         std::make_unique<FakeScanner>(log), cfgDir.path(), &out, &err),
                  0);
         QCOMPARE(QJsonDocument::fromJson(out.toUtf8()).object().value("effect").toString(), QString("symphony"));
 
         // profile save / list / delete
-        QCOMPARE(runCli({"lyra", "profile", "save", "Night", "--json"},
+        QCOMPARE(runCli({"kira-rgb", "profile", "save", "Night", "--json"},
                         std::make_unique<FakeScanner>(log), cfgDir.path(), &out, &err),
                  0);
-        QCOMPARE(runCli({"lyra", "profile", "list", "--json"},
+        QCOMPARE(runCli({"kira-rgb", "profile", "list", "--json"},
                         std::make_unique<FakeScanner>(log), cfgDir.path(), &out, &err),
                  0);
         QVERIFY(out.contains("Night"));
-        QCOMPARE(runCli({"lyra", "profile", "delete", "Night", "--json"},
+        QCOMPARE(runCli({"kira-rgb", "profile", "delete", "Night", "--json"},
                         std::make_unique<FakeScanner>(log), cfgDir.path(), &out, &err),
                  0);
 
@@ -713,7 +713,7 @@ private slots:
         const QByteArray beforeCfg = cfgFile.readAll();
         cfgFile.close();
 
-        QCOMPARE(runCli({"lyra", "color", "#GGGGGG"},
+        QCOMPARE(runCli({"kira-rgb", "color", "#GGGGGG"},
                         std::make_unique<FakeScanner>(log), cfgDir.path(), &out, &err),
                  1);
         QVERIFY(!err.isEmpty());
@@ -722,16 +722,16 @@ private slots:
         cfgFile.close();
 
         // Out-of-range brightness and unknown command fail cleanly.
-        QCOMPARE(runCli({"lyra", "off", "--brightness", "999"},
+        QCOMPARE(runCli({"kira-rgb", "off", "--brightness", "999"},
                         std::make_unique<FakeScanner>(log), cfgDir.path(), &out, &err),
                  1);
-        QCOMPARE(runCli({"lyra", "unknowncmd"},
+        QCOMPARE(runCli({"kira-rgb", "unknowncmd"},
                         std::make_unique<FakeScanner>(log), cfgDir.path(), &out, &err),
                  1);
 
         // Hardware write failure exits non-zero.
         log->setFailError("asus_aura:0b05:18f3", "I2C write failed");
-        QCOMPARE(runCli({"lyra", "off", "--json"},
+        QCOMPARE(runCli({"kira-rgb", "off", "--json"},
                         std::make_unique<FakeScanner>(log), cfgDir.path(), &out, &err),
                  1);
         QVERIFY(!err.isEmpty());
@@ -1101,5 +1101,5 @@ private slots:
     }
 };
 
-QTEST_MAIN(LyraTests)
-#include "lyra_tests.moc"
+QTEST_MAIN(KiraRgbTests)
+#include "kira_rgb_tests.moc"
